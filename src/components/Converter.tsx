@@ -1,6 +1,7 @@
 'use client'
-import { useState, useEffect, useRef, useMemo } from 'react'
-import { loadToJyutping, tokenize, respellTokens, type JyutpingEngine } from '@/lib/convert'
+import { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react'
+import { applyTokenOverrides, respellTokens, type Token } from '@/lib/convert'
+import { jyutpingClient } from '@/lib/jyutpingWorker'
 import { loadPingyam, type SchemeTable } from '@/lib/pingyam'
 import { DEFAULT_FORMAT, toPlainText, type FormatOptions } from '@/lib/format'
 import { SCHEMES, DEFAULT_SCHEME, type SchemeId } from '@/lib/schemes'
@@ -47,18 +48,39 @@ export function Converter() {
   const [text, write] = useState(''),
     [translate, mode] = useState(false),
     [out, result] = useState('')
-  const [engine, load] = useState<JyutpingEngine>(),
+  const [engineReady, setEngineReady] = useState(() => jyutpingClient.isReady()),
+    [baseTokens, setBaseTokens] = useState<Token[]>([]),
     [msg, tell] = useState(''),
     [busy, wait] = useState(false)
   const [failed, fail] = useState(false)
   const controller = useRef<AbortController | null>(null)
+  const requestSeqRef = useRef(0)
+  const mountedRef = useRef(true)
   const speech = useSpeech()
   useEffect(() => {
-    loadToJyutping()
-      .then((e) => load(() => e))
-      .catch(() => fail(true))
-    return () => controller.current?.abort()
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      controller.current?.abort()
+    }
   }, [])
+  const warmEngine = () => {
+    if (engineReady) return
+    jyutpingClient.warmup().then(
+      () => {
+        if (mountedRef.current) {
+          setEngineReady(true)
+          fail(false)
+        }
+      },
+      () => {
+        if (mountedRef.current) {
+          setEngineReady(false)
+          fail(true)
+        }
+      },
+    )
+  }
   const [cooldown, setCooldown] = useState(0)
   const [notice, notify] = useState('')
   useEffect(() => {
@@ -79,6 +101,7 @@ export function Converter() {
             }),
           ),
     )
+    if (!s || translate) setBaseTokens([])
     controller.current?.abort()
     speech.stop()
     wait(false)
@@ -139,6 +162,7 @@ export function Converter() {
     }
   }
   const value = translate ? out : Array.from(text).slice(0, 5000).join('')
+  const deferredValue = useDeferredValue(value)
   const [scheme, setScheme] = usePersisted<SchemeId>('jyut.scheme', DEFAULT_SCHEME)
   const [formatOptions, setFormat] = usePersisted<FormatOptions>('jyut.format', DEFAULT_FORMAT)
   const [useWordDictionary, setUseWordDictionary] = usePersisted('jyut.wordDict', true)
@@ -166,6 +190,37 @@ export function Converter() {
     }
   }, [scheme, table, loadAttempt])
 
+  useEffect(() => {
+    if (!deferredValue) {
+      requestSeqRef.current += 1
+      return
+    }
+    let cancelled = false
+    const seq = ++requestSeqRef.current
+    jyutpingClient
+      .tokenize(deferredValue, {
+        useWordDictionary,
+        userDict: [],
+        overrides: {},
+      })
+      .then(
+        (res) => {
+          if (cancelled || res.stale || seq !== requestSeqRef.current) return
+          setEngineReady(true)
+          fail(false)
+          setBaseTokens(res.tokens)
+        },
+        () => {
+          if (cancelled || seq !== requestSeqRef.current) return
+          setEngineReady(false)
+          fail(true)
+        },
+      )
+    return () => {
+      cancelled = true
+    }
+  }, [deferredValue, useWordDictionary, loadAttempt])
+
   const pick = (key: string, reading: string | null) => {
     setOverrides((current) => {
       const next = { ...current }
@@ -174,24 +229,27 @@ export function Converter() {
       return next
     })
   }
-  const ready = !!engine && (scheme === 'jyutping' || !!table)
-  const pieces = useMemo(() => {
-    if (!engine || !ready) return []
-    return respellTokens(
-      tokenize(value, engine, { useWordDictionary, userDict: [], overrides }),
-      scheme,
-      table,
-    )
-  }, [engine, ready, value, useWordDictionary, overrides, scheme, table])
+  const ready = engineReady && (scheme === 'jyutping' || !!table)
+  const tokens = useMemo<Token[]>(
+    () => (deferredValue && ready ? applyTokenOverrides(baseTokens, overrides) : []),
+    [deferredValue, ready, baseTokens, overrides],
+  )
+  const pieces = useMemo(
+    () => respellTokens(tokens, scheme, table),
+    [tokens, scheme, table],
+  )
   const missing = pieces.filter((p) => p.unmapped).length
   function retry() {
     setFailedScheme(null)
-    setLoadAttempt((n) => n + 1)
     if (failed) {
+      requestSeqRef.current += 1
+      jyutpingClient.reset()
+      setEngineReady(false)
       fail(false)
-      loadToJyutping()
-        .then((e) => load(() => e))
-        .catch(() => fail(true))
+    }
+    setLoadAttempt((n) => n + 1)
+    if (failed && !deferredValue) {
+      warmEngine()
     }
   }
   const workbench = (
@@ -359,6 +417,7 @@ export function Converter() {
         <label htmlFor="original">{t('input.label')}</label>
         <button
           onClick={() => {
+            warmEngine()
             setOverrides({})
             edit(samples[(samples.indexOf(text) + 1) % samples.length])
           }}
@@ -371,6 +430,7 @@ export function Converter() {
         spellCheck={false}
         value={text}
         placeholder={t('input.placeholder')}
+        onFocus={warmEngine}
         onChange={(e) => edit(e.target.value)}
         onKeyDown={(e) => {
           if (

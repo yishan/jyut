@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/lib/rateLimit.test.mjs",
+    "test": "node --test src/lib/*.test.mjs",
     "data": "node scripts/build-pingyam.mjs",
     "icons": "node scripts/build-icons.mjs"
   },
