@@ -7,7 +7,7 @@ import {
   tokenize,
   type Token,
 } from '@/lib/convert'
-import { loadPingyam, type PingyamTable } from '@/lib/pingyam'
+import { loadPingyam, type SchemeTable } from '@/lib/pingyam'
 import { DEFAULT_SCHEME, type SchemeId } from '@/lib/schemes'
 import { DEFAULT_FORMAT, toPlainText, type FormatOptions } from '@/lib/format'
 import { useI18n, type StringKey } from '@/lib/i18n'
@@ -60,12 +60,17 @@ export function Converter() {
   const abortTranslate = useRef<AbortController | null>(null)
 
   const [engine, setEngine] = useState<Engine | null>(null)
-  const [table, setTable] = useState<PingyamTable | null>(null)
+  const [tables, setTables] = useState<Partial<Record<SchemeId, SchemeTable>>>({})
   const [engineFailed, setEngineFailed] = useState(false)
-  const [tableFailed, setTableFailed] = useState(false)
+  const [failedSchemes, setFailedSchemes] = useState<
+    Partial<Record<SchemeId, boolean>>
+  >({})
   // Bumping this re-runs the loaders after a failure.
   const [loadAttempt, setLoadAttempt] = useState(0)
   const speech = useSpeech()
+
+  const activeTable = scheme === 'jyutping' ? null : (tables[scheme] ?? null)
+  const tableFailed = scheme !== 'jyutping' && Boolean(failedSchemes[scheme])
 
   useEffect(() => {
     if (engine) return
@@ -83,34 +88,43 @@ export function Converter() {
     }
   }, [engine, loadAttempt])
 
-  // Only fetch the cross-scheme table once a scheme actually needs it.
+  // Only fetch a scheme's lookup map once that scheme is actually selected.
   useEffect(() => {
-    if (scheme === 'jyutping' || table) return
+    if (scheme === 'jyutping' || activeTable || tableFailed) return
     let cancelled = false
-    loadPingyam().then(
+    loadPingyam(scheme).then(
       (loaded) => {
-        if (!cancelled) setTable(loaded)
+        if (!cancelled) {
+          setTables((current) => ({ ...current, [scheme]: loaded }))
+        }
       },
       () => {
-        if (!cancelled) setTableFailed(true)
+        if (!cancelled) {
+          setFailedSchemes((current) => ({ ...current, [scheme]: true }))
+        }
       },
     )
     return () => {
       cancelled = true
     }
-  }, [scheme, table, loadAttempt])
+  }, [scheme, activeTable, tableFailed, loadAttempt])
 
   const retryLoad = () => {
     setEngineFailed(false)
-    setTableFailed(false)
+    setFailedSchemes((current) => {
+      if (!current[scheme]) return current
+      const next = { ...current }
+      delete next[scheme]
+      return next
+    })
     setLoadAttempt((n) => n + 1)
   }
 
   // Until the scheme's table arrives every reading would render in Jyutping and
   // be counted as "no spelling in this scheme", so treat that as still loading.
-  const schemeReady = scheme === 'jyutping' || table !== null
+  const schemeReady = scheme === 'jyutping' || activeTable !== null
   const ready = engine !== null && schemeReady
-  const loadFailed = engineFailed || (tableFailed && scheme !== 'jyutping')
+  const loadFailed = engineFailed || tableFailed
 
   const chars = useMemo(() => Array.from(text), [text])
   const overLimit = chars.length > MAX_CHARS
@@ -129,8 +143,8 @@ export function Converter() {
   }, [engine, deferred, useWordDictionary, overrides])
 
   const pieces = useMemo(
-    () => respellTokens(tokens, scheme, table),
-    [tokens, scheme, table],
+    () => respellTokens(tokens, scheme, activeTable),
+    [tokens, scheme, activeTable],
   )
 
   const unmapped = useMemo(
@@ -453,7 +467,7 @@ export function Converter() {
               pieces={pieces}
               format={format}
               scheme={scheme}
-              table={table}
+              table={activeTable}
               overrides={overrides}
               onPick={pick}
               speech={speech}

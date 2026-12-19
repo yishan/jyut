@@ -35,7 +35,7 @@ npm run dev
 | `npm run build` | 靜態輸出到 `out/`，可直接放上任何靜態主機 |
 | `npm run typecheck` | TypeScript 檢查 |
 | `npm run lint` | ESLint（`eslint-config-next`，包括 React Hooks 規則） |
-| `npm run data` | 重新產生 `public/data/pingyam.json` |
+| `npm run data` | 重新產生 `public/data/pingyam/*.json`（10 個非粵拼方案對照表） |
 | `npm run icons` | 由 `assets/icon.svg` 重新產生 favicon（需要 `brew install librsvg imagemagick`） |
 
 Build 出嚟係純靜態檔案（`output: 'export'`），可以放上 Cloudflare Pages、
@@ -44,7 +44,7 @@ GitHub Pages、Vercel 或者任何 CDN。
 ## 架構 Architecture
 
 ```
-src/lib/schemes.ts          拼音方案清單同 pingyam 對照表嘅欄位索引
+src/lib/schemes.ts          拼音方案清單同顯示標籤
 src/lib/pingyam.ts          音節層轉換：粵拼音節 → 其他方案（按需載入）
 src/lib/convert.ts          分詞、自訂字典、手動選字、逐字產生讀音
 src/lib/format.ts           輸出排版：括號、空格、全形轉半形、純文字複製
@@ -89,7 +89,7 @@ src/app/api/translate/      服務端路由：轉發去 DeepSeek，SSE 拆成純
 喺任何方案下面都一致。
 
 兩份數據都係按需載入：`to-jyutping`（約 1.2 MB）喺首次轉換時先至載入，
-pingyam 對照表（約 390 KB）淨係喺揀咗非粵拼方案先至載入。
+每個非粵拼方案嘅 pingyam 對照表（`public/data/pingyam/<scheme>.json`，每個約 58–75 KB，gzip 後約 12–21 KB）淨係喺揀咗嗰個方案先至載入。
 
 ## 數據來源 Data sources
 

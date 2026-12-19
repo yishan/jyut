@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Builds `public/data/pingyam.json` — the syllable-level lookup table that lets us
- * re-spell a Jyutping syllable in any of the other romanisation schemes.
+ * Builds `public/data/pingyam/<scheme>.json` — per-scheme syllable-level lookup
+ * tables that let us re-spell a Jyutping syllable in any of the other 10
+ * romanisation schemes without downloading unused columns.
  *
  * Source: https://github.com/kfcd/pingyam (CC BY 3.0, 開放詞典)
  * The upstream file is a headerless TSV whose 11 columns are, in order:
@@ -29,16 +30,20 @@ const COLUMNS = [
   'penkyamp-dia',
 ]
 const JYUTPING_INDEX = COLUMNS.indexOf('jyutping')
+const OUTPUT_SCHEMES = COLUMNS.map((id, index) => ({ id, index })).filter(
+  ({ id }) => id !== 'jyutping',
+)
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const outFile = resolve(root, 'public/data/pingyam.json')
+const outDir = resolve(root, 'public/data/pingyam')
 
 const res = await fetch(SOURCE)
 if (!res.ok) throw new Error(`Failed to fetch pingyam table: ${res.status}`)
 const raw = await res.text()
 
-/** @type {Record<string, string[]>} */
-const table = {}
+/** @type {Record<string, Record<string, string>>} */
+const tables = Object.fromEntries(OUTPUT_SCHEMES.map(({ id }) => [id, {}]))
+const seen = new Set()
 let rows = 0
 let collisions = 0
 
@@ -52,19 +57,24 @@ for (const line of raw.split('\n')) {
   const key = cells[JYUTPING_INDEX]
   // The table lists every attested tone of every syllable, so a Jyutping key is
   // expected to be unique. Keep the first spelling if upstream ever duplicates.
-  if (key in table) {
+  if (seen.has(key)) {
     collisions++
     continue
   }
-  table[key] = cells
+  seen.add(key)
+  for (const { id, index } of OUTPUT_SCHEMES) {
+    tables[id][key] = cells[index]
+  }
 }
 
-await mkdir(dirname(outFile), { recursive: true })
-await writeFile(
-  outFile,
-  JSON.stringify({ columns: COLUMNS, table }),
-  'utf8',
+await mkdir(outDir, { recursive: true })
+await Promise.all(
+  OUTPUT_SCHEMES.map(({ id }) =>
+    writeFile(resolve(outDir, `${id}.json`), JSON.stringify(tables[id]), 'utf8'),
+  ),
 )
 
-console.log(`pingyam: ${rows} rows -> ${Object.keys(table).length} syllables` +
-  (collisions ? ` (${collisions} duplicate keys skipped)` : ''))
+console.log(
+  `pingyam: ${rows} rows -> ${seen.size} syllables x ${OUTPUT_SCHEMES.length} schemes` +
+    (collisions ? ` (${collisions} duplicate keys skipped)` : ''),
+)
