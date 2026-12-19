@@ -20,10 +20,9 @@ const newsreader = Newsreader({
   weight: '400',
 })
 
-const TITLE = '粵拼轉換器 Jyutping Converter — 漢字轉廣東話拼音'
-// The page's own intro copy (app.intro, 繁體), so search results match the page.
+const TITLE = '粵拼轉換器 Jyutping Converter｜漢字轉粵拼、普通話譯粵語'
 const DESCRIPTION =
-  '輸入繁體或簡體漢字，即時標注粵語讀音。支援 11 種拼音方案、詞語分詞、多音字選字同語音朗讀，注音全部喺本機運算。亦可以將普通話或者其他語言改寫成地道粵文。'
+  '輸入簡體或繁體漢字，即時查看粵語讀音。支援粵拼、耶魯拼音、國際音標等 11 種方案，可手動選讀音、朗讀及複製結果。也可將普通話譯成粵語，對照原文和注音。'
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
