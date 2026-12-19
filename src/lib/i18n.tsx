@@ -15,7 +15,6 @@ export type Lang = 'zh-Hant' | 'zh-Hans' | 'en'
 export const LANGS: { id: Lang; short: string; full: string; htmlLang: string }[] = [
   { id: 'zh-Hant', short: '繁', full: '繁體中文', htmlLang: 'zh-Hant-HK' },
   { id: 'zh-Hans', short: '简', full: '简体中文', htmlLang: 'zh-Hans' },
-  { id: 'en', short: 'EN', full: 'English', htmlLang: 'en' },
 ]
 
 /**
@@ -363,7 +362,7 @@ function detect(): Lang {
     // zh-CN / zh-SG / zh-Hans all read Simplified; everything else Traditional.
     return /hans|-cn|-sg|-my/.test(lower) ? 'zh-Hans' : 'zh-Hant'
   }
-  return 'en'
+  return 'zh-Hant'
 }
 
 /*
