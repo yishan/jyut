@@ -20,6 +20,15 @@ const DEEPSEEK_ENDPOINT = `${process.env.DEEPSEEK_BASE_URL ?? 'https://api.deeps
 
 const TRUSTED_PROXY_HOPS = parseTrustedProxyHops(process.env.TRUSTED_PROXY_HOPS)
 const rateLimiter = createRateLimiter()
+const instanceLimiter = createRateLimiter({ maxPerWindow: 120 })
+const MAX_BODY = 32 * 1024
+let active = 0
+
+function limited(seconds: number) {
+  return Response.json({ error: 'rate_limited' }, {
+    status: 429, headers: { 'Retry-After': String(seconds), 'Cache-Control': 'no-store' },
+  })
+}
 
 const fail = (error: string, status: number) =>
   Response.json({ error }, { status })
@@ -44,13 +53,29 @@ export async function POST(request: NextRequest) {
   const apiKey = process.env.DEEPSEEK_API_KEY
   if (!apiKey) return fail('translate_unconfigured', 503)
 
-  if (rateLimiter.overLimit(clientIp(request.headers, TRUSTED_PROXY_HOPS))) {
-    return fail('rate_limited', 429)
-  }
+  if (request.headers.get('sec-fetch-site') === 'cross-site') return fail('bad_request', 403)
+  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+    return fail('bad_request', 415)
+  if (Number(request.headers.get('content-length')) > MAX_BODY) return fail('too_long', 413)
+  if (!request.body) return fail('bad_request', 400)
 
   let text: unknown
   try {
-    ;({ text } = await request.json())
+    const reader = request.body.getReader()
+    const decoder = new TextDecoder()
+    let bytes = 0
+    let raw = ''
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      bytes += chunk.value.byteLength
+      if (bytes > MAX_BODY) {
+        void reader.cancel().catch(() => {})
+        return fail('too_long', 413)
+      }
+      raw += decoder.decode(chunk.value, { stream: true })
+    }
+    text = JSON.parse(raw + decoder.decode())?.text
   } catch {
     return fail('bad_request', 400)
   }
@@ -59,10 +84,24 @@ export async function POST(request: NextRequest) {
   const chars = Array.from(text).length
   if (chars > TRANSLATE_MAX_CHARS) return fail('too_long', 413)
 
+  if (active >= 8) return limited(3)
+  if (rateLimiter.overLimit(clientIp(request.headers, TRUSTED_PROXY_HOPS))) return limited(300)
+  if (instanceLimiter.overLimit('all')) return limited(300)
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(45000)])
+  active++
+  let released = false
+  function release() {
+    if (released) return
+    released = true
+    active--
+    signal.removeEventListener('abort', release)
+  }
+  signal.addEventListener('abort', release, { once: true })
   let upstream: Response
   try {
     upstream = await fetch(DEEPSEEK_ENDPOINT, {
       method: 'POST',
+      signal,
       headers: {
         'content-type': 'application/json',
         authorization: `Bearer ${apiKey}`,
@@ -81,16 +120,21 @@ export async function POST(request: NextRequest) {
       }),
     })
   } catch {
-    return fail('upstream_unreachable', 502)
+    release()
+    return fail('upstream_unreachable', signal.reason?.name === 'TimeoutError' ? 504 : 502)
   }
 
   if (!upstream.ok || !upstream.body) {
+    release()
+    void upstream.body?.cancel().catch(() => {})
+    if (upstream.status === 429) return limited(60)
+    if (upstream.status === 401) return fail('translate_unconfigured', 503)
     // Don't forward the upstream body — it can echo request details.
     console.error(`DeepSeek returned ${upstream.status}`)
     return fail('upstream_error', 502)
   }
 
-  return new Response(toPlainTextStream(upstream.body), {
+  return new Response(toPlainTextStream(upstream.body, release), {
     headers: {
       'content-type': 'text/plain; charset=utf-8',
       'cache-control': 'no-store',
@@ -109,10 +153,11 @@ export async function POST(request: NextRequest) {
  * that fails part-way still ends with a trailer (`incomplete`) rather than an
  * error, so whatever arrived stays on screen with a warning attached.
  */
-function toPlainTextStream(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+function toPlainTextStream(body: ReadableStream<Uint8Array>, release: () => void): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   const reader = body.getReader()
+  void reader.closed.then(release, release)
   let buffer = ''
   let finish: string | null = null
 
