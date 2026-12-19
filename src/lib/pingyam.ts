@@ -1,27 +1,29 @@
-import { SCHEME_BY_ID, type SchemeId } from './schemes'
+import type { SchemeId } from './schemes'
 
-export interface PingyamTable {
-  columns: string[]
-  table: Record<string, string[]>
-}
+export type SchemeTable = Record<string, string>
 
-let pending: Promise<PingyamTable> | null = null
+const cache = new Map<SchemeId, Promise<SchemeTable>>()
 
 /**
- * Loads the syllable conversion table on demand. Jyutping output never needs it,
- * so a visitor who sticks to the default never downloads the ~390 KB payload.
+ * Loads a single scheme's syllable conversion map on demand. Jyutping output
+ * never needs a table, so a visitor who sticks to the default never downloads
+ * any `/data/pingyam/` payload.
  */
-export function loadPingyam(): Promise<PingyamTable> {
+export function loadPingyam(
+  scheme: Exclude<SchemeId, 'jyutping'>,
+): Promise<SchemeTable> {
+  let pending = cache.get(scheme)
   if (!pending) {
-    pending = fetch('/data/pingyam.json')
+    pending = fetch(`/data/pingyam/${scheme}.json`)
       .then((res) => {
-        if (!res.ok) throw new Error(`pingyam.json: HTTP ${res.status}`)
-        return res.json() as Promise<PingyamTable>
+        if (!res.ok) throw new Error(`pingyam/${scheme}.json: HTTP ${res.status}`)
+        return res.json() as Promise<SchemeTable>
       })
       .catch((err) => {
-        pending = null
+        cache.delete(scheme)
         throw err
       })
+    cache.set(scheme, pending)
   }
   return pending
 }
@@ -40,24 +42,20 @@ export interface Respelt {
 export function respell(
   jyutping: string,
   scheme: SchemeId,
-  table: PingyamTable | null,
+  table: SchemeTable | null,
 ): Respelt {
   if (scheme === 'jyutping') return { text: jyutping, ok: true }
   // Callers must wait for the table rather than render this: `ok: false` here
   // means "not loaded", which is not the same as "no spelling in this scheme".
   if (!table) return { text: jyutping, ok: false }
 
-  const column = SCHEME_BY_ID.get(scheme)?.column
-  if (column === undefined) return { text: jyutping, ok: false }
-
   let ok = true
   const parts = jyutping.split(' ').map((syllable) => {
-    const row = table.table[syllable]
-    if (!row) {
+    if (!Object.hasOwn(table, syllable)) {
       ok = false
       return syllable
     }
-    return row[column]
+    return table[syllable]
   })
 
   return { text: parts.join(' '), ok }

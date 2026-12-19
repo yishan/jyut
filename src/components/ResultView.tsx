@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { overrideKey, type Piece } from '@/lib/convert'
-import { respell, type PingyamTable } from '@/lib/pingyam'
+import { respell, type SchemeTable } from '@/lib/pingyam'
 import type { SchemeId } from '@/lib/schemes'
 import {
   bracketsOf,
@@ -17,7 +17,7 @@ interface Props {
   pieces: Piece[]
   format: FormatOptions
   scheme: SchemeId
-  table: PingyamTable | null
+  table: SchemeTable | null
   overrides: Record<string, string>
   onPick: (key: string, reading: string | null) => void
   speech: Speech

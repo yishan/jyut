@@ -7,6 +7,19 @@ const nextConfig: NextConfig = {
   turbopack: { root: import.meta.dirname },
   // `trailingSlash` existed only to make the static export map cleanly to
   // directories. It also 308-redirects POSTs to /api/translate, so it goes.
+  async headers() {
+    return [
+      {
+        source: '/data/pingyam/:path*',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=604800, stale-while-revalidate=2592000',
+          },
+        ],
+      },
+    ]
+  },
 }
 
 export default nextConfig

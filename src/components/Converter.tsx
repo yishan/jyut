@@ -7,7 +7,7 @@ import {
   type Token,
 } from '@/lib/convert'
 import { jyutpingClient } from '@/lib/jyutpingWorker'
-import { loadPingyam, type PingyamTable } from '@/lib/pingyam'
+import { loadPingyam, type SchemeTable } from '@/lib/pingyam'
 import { DEFAULT_SCHEME, type SchemeId } from '@/lib/schemes'
 import { DEFAULT_FORMAT, toPlainText, type FormatOptions } from '@/lib/format'
 import { useI18n, type StringKey } from '@/lib/i18n'
@@ -59,14 +59,19 @@ export function Converter() {
 
   const [engineReady, setEngineReady] = useState(() => jyutpingClient.isReady())
   const [baseTokens, setBaseTokens] = useState<Token[]>([])
-  const [table, setTable] = useState<PingyamTable | null>(null)
+  const [tables, setTables] = useState<Partial<Record<SchemeId, SchemeTable>>>({})
   const [engineFailed, setEngineFailed] = useState(false)
-  const [tableFailed, setTableFailed] = useState(false)
+  const [failedSchemes, setFailedSchemes] = useState<
+    Partial<Record<SchemeId, boolean>>
+  >({})
   // Bumping this re-runs the loaders after a failure.
   const [loadAttempt, setLoadAttempt] = useState(0)
   const requestSeqRef = useRef(0)
   const mountedRef = useRef(true)
   const speech = useSpeech()
+
+  const activeTable = scheme === 'jyutping' ? null : (tables[scheme] ?? null)
+  const tableFailed = scheme !== 'jyutping' && Boolean(failedSchemes[scheme])
 
   useEffect(() => {
     mountedRef.current = true
@@ -93,22 +98,26 @@ export function Converter() {
     )
   }
 
-  // Only fetch the cross-scheme table once a scheme actually needs it.
+  // Only fetch a scheme's lookup map once that scheme is actually selected.
   useEffect(() => {
-    if (scheme === 'jyutping' || table) return
+    if (scheme === 'jyutping' || activeTable || tableFailed) return
     let cancelled = false
-    loadPingyam().then(
+    loadPingyam(scheme).then(
       (loaded) => {
-        if (!cancelled) setTable(loaded)
+        if (!cancelled) {
+          setTables((current) => ({ ...current, [scheme]: loaded }))
+        }
       },
       () => {
-        if (!cancelled) setTableFailed(true)
+        if (!cancelled) {
+          setFailedSchemes((current) => ({ ...current, [scheme]: true }))
+        }
       },
     )
     return () => {
       cancelled = true
     }
-  }, [scheme, table, loadAttempt])
+  }, [scheme, activeTable, tableFailed, loadAttempt])
 
   const chars = useMemo(() => Array.from(text), [text])
   const overLimit = chars.length > MAX_CHARS
@@ -116,22 +125,29 @@ export function Converter() {
   const deferred = useDeferredValue(clamped)
 
   const retryLoad = () => {
-    requestSeqRef.current += 1
-    jyutpingClient.reset()
-    setEngineReady(false)
-    setEngineFailed(false)
-    setTableFailed(false)
+    if (engineFailed) {
+      requestSeqRef.current += 1
+      jyutpingClient.reset()
+      setEngineReady(false)
+      setEngineFailed(false)
+    }
+    setFailedSchemes((current) => {
+      if (!current[scheme]) return current
+      const next = { ...current }
+      delete next[scheme]
+      return next
+    })
     setLoadAttempt((n) => n + 1)
-    if (!deferred) {
+    if (engineFailed && !deferred) {
       warmEngine()
     }
   }
 
   // Until the scheme's table arrives every reading would render in Jyutping and
   // be counted as "no spelling in this scheme", so treat that as still loading.
-  const schemeReady = scheme === 'jyutping' || table !== null
+  const schemeReady = scheme === 'jyutping' || activeTable !== null
   const ready = engineReady && schemeReady
-  const loadFailed = engineFailed || (tableFailed && scheme !== 'jyutping')
+  const loadFailed = engineFailed || tableFailed
 
   useEffect(() => {
     if (!deferred) {
@@ -172,8 +188,8 @@ export function Converter() {
   )
 
   const pieces = useMemo(
-    () => respellTokens(tokens, scheme, table),
-    [tokens, scheme, table],
+    () => respellTokens(tokens, scheme, activeTable),
+    [tokens, scheme, activeTable],
   )
 
   const unmapped = useMemo(
@@ -501,7 +517,7 @@ export function Converter() {
               pieces={pieces}
               format={format}
               scheme={scheme}
-              table={table}
+              table={activeTable}
               overrides={overrides}
               onPick={pick}
               speech={speech}
