@@ -1,6 +1,6 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 
 export function Card({
   children,
@@ -19,9 +19,12 @@ export function Card({
 }
 
 /** Each card's title, so screen-reader users can jump between sections. */
-export function SectionLabel({ children }: { children: ReactNode }) {
+export function SectionLabel({ id, children }: { id?: string; children: ReactNode }) {
   return (
-    <h2 className="text-[11px] font-semibold tracking-[0.14em] whitespace-nowrap text-[var(--text-faint)] uppercase">
+    <h2
+      id={id}
+      className="text-[11px] font-semibold tracking-[0.14em] whitespace-nowrap text-[var(--text-faint)] uppercase"
+    >
       {children}
     </h2>
   )
@@ -49,33 +52,79 @@ export function SwapLabel({
   )
 }
 
+export interface SegmentedOption<T extends string> {
+  value: T
+  label: string
+  ariaLabel?: string
+  title?: string
+}
+
 export function Segmented<T extends string>({
   value,
   options,
   onChange,
   label,
+  compact = false,
 }: {
   value: T
-  options: { value: T; label: string }[]
+  options: SegmentedOption<T>[]
   onChange: (value: T) => void
   label: string
+  compact?: boolean
 }) {
+  const buttonRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const activeIndex = options.findIndex((option) => option.value === value)
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (options.length === 0) return
+
+    let delta = 0
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      delta = 1
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      delta = -1
+    } else {
+      return
+    }
+
+    event.preventDefault()
+    const nextIndex = (index + delta + options.length) % options.length
+    onChange(options[nextIndex].value)
+    buttonRefs.current[nextIndex]?.focus()
+  }
+
   return (
     <div
       role="radiogroup"
       aria-label={label}
-      className="flex gap-1 rounded-xl bg-[var(--surface-sunken)] p-1"
+      className={
+        compact
+          ? 'flex gap-0.5 rounded-lg bg-[var(--surface-sunken)] p-0.5'
+          : 'flex gap-1 rounded-xl bg-[var(--surface-sunken)] p-1'
+      }
     >
-      {options.map((option) => {
+      {options.map((option, index) => {
         const active = option.value === value
+        const isTabStop = active || (activeIndex === -1 && index === 0)
         return (
           <button
             key={option.value}
+            ref={(el) => {
+              buttonRefs.current[index] = el
+            }}
             type="button"
             role="radio"
             aria-checked={active}
+            aria-label={option.ariaLabel}
+            title={option.title}
+            tabIndex={isTabStop ? 0 : -1}
             onClick={() => onChange(option.value)}
-            className={`flex-1 rounded-lg px-2 py-1.5 text-xs leading-snug transition-press sm:px-3 sm:text-sm ${
+            onKeyDown={(event) => handleKeyDown(event, index)}
+            className={`${
+              compact
+                ? 'relative rounded-md px-2.5 py-1.5 text-sm transition-press before:absolute before:-inset-y-1.5 before:inset-x-0'
+                : 'flex-1 rounded-lg px-2 py-1.5 text-xs leading-snug transition-press sm:px-3 sm:text-sm'
+            } ${
               active
                 ? 'bg-[var(--surface-raised)] text-[var(--text-primary)] shadow-sm'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'

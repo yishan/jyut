@@ -3,6 +3,14 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { LANGS, useI18n } from '@/lib/i18n'
 import { THEME_COLOR } from '@/lib/theme'
+import { Segmented } from './ui'
+
+const LANG_OPTIONS = LANGS.map((option) => ({
+  value: option.id,
+  label: option.short,
+  ariaLabel: option.full,
+  title: option.full,
+}))
 
 /*
  * The `dark` class on <html> is the source of truth — the inline script in the
@@ -50,6 +58,7 @@ function ThemeToggle() {
       onClick={toggle}
       title={t('ui.theme')}
       aria-label={t('ui.theme')}
+      aria-pressed={dark}
       className="relative rounded-lg border p-2 text-[var(--text-secondary)] transition-press before:absolute before:-inset-[5px] hover:bg-[var(--surface-sunken)] hover:text-[var(--text-primary)]"
     >
       {dark ? (
@@ -79,33 +88,13 @@ export function Header() {
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <div
-          role="radiogroup"
-          aria-label={t('ui.lang')}
-          className="flex gap-0.5 rounded-lg bg-[var(--surface-sunken)] p-0.5"
-        >
-          {LANGS.map((option) => {
-            const active = option.id === lang
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                aria-label={option.full}
-                title={option.full}
-                onClick={() => setLang(option.id)}
-                className={`relative rounded-md px-2.5 py-1.5 text-sm transition-press before:absolute before:-inset-y-1.5 before:inset-x-0 ${
-                  active
-                    ? 'bg-[var(--surface-raised)] text-[var(--text-primary)] shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {option.short}
-              </button>
-            )
-          })}
-        </div>
+        <Segmented
+          compact
+          label={t('ui.lang')}
+          value={lang}
+          onChange={setLang}
+          options={LANG_OPTIONS}
+        />
         <ThemeToggle />
       </div>
     </header>
