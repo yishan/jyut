@@ -2,11 +2,11 @@
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  loadToJyutping,
+  applyTokenOverrides,
   respellTokens,
-  tokenize,
   type Token,
 } from '@/lib/convert'
+import { jyutpingClient } from '@/lib/jyutpingWorker'
 import { loadPingyam, type PingyamTable } from '@/lib/pingyam'
 import { DEFAULT_SCHEME, type SchemeId } from '@/lib/schemes'
 import { DEFAULT_FORMAT, toPlainText, type FormatOptions } from '@/lib/format'
@@ -40,8 +40,6 @@ const FINISH_WARNING: Record<Exclude<FinishReason, 'stop'>, StringKey> = {
   content_filter: 'translate.warn.filtered',
 }
 
-type Engine = Awaited<ReturnType<typeof loadToJyutping>>
-
 export function Converter() {
   const { t } = useI18n()
 
@@ -59,29 +57,41 @@ export function Converter() {
   const [original, setOriginal] = useState<string | null>(null)
   const abortTranslate = useRef<AbortController | null>(null)
 
-  const [engine, setEngine] = useState<Engine | null>(null)
+  const [engineReady, setEngineReady] = useState(() => jyutpingClient.isReady())
+  const [baseTokens, setBaseTokens] = useState<Token[]>([])
   const [table, setTable] = useState<PingyamTable | null>(null)
   const [engineFailed, setEngineFailed] = useState(false)
   const [tableFailed, setTableFailed] = useState(false)
   // Bumping this re-runs the loaders after a failure.
   const [loadAttempt, setLoadAttempt] = useState(0)
+  const requestSeqRef = useRef(0)
+  const mountedRef = useRef(true)
   const speech = useSpeech()
 
   useEffect(() => {
-    if (engine) return
-    let cancelled = false
-    loadToJyutping().then(
-      (module) => {
-        if (!cancelled) setEngine(() => module)
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const warmEngine = () => {
+    if (engineReady) return
+    jyutpingClient.warmup().then(
+      () => {
+        if (mountedRef.current) {
+          setEngineReady(true)
+          setEngineFailed(false)
+        }
       },
       () => {
-        if (!cancelled) setEngineFailed(true)
+        if (mountedRef.current) {
+          setEngineReady(false)
+          setEngineFailed(true)
+        }
       },
     )
-    return () => {
-      cancelled = true
-    }
-  }, [engine, loadAttempt])
+  }
 
   // Only fetch the cross-scheme table once a scheme actually needs it.
   useEffect(() => {
@@ -100,33 +110,66 @@ export function Converter() {
     }
   }, [scheme, table, loadAttempt])
 
-  const retryLoad = () => {
-    setEngineFailed(false)
-    setTableFailed(false)
-    setLoadAttempt((n) => n + 1)
-  }
-
-  // Until the scheme's table arrives every reading would render in Jyutping and
-  // be counted as "no spelling in this scheme", so treat that as still loading.
-  const schemeReady = scheme === 'jyutping' || table !== null
-  const ready = engine !== null && schemeReady
-  const loadFailed = engineFailed || (tableFailed && scheme !== 'jyutping')
-
   const chars = useMemo(() => Array.from(text), [text])
   const overLimit = chars.length > MAX_CHARS
   const clamped = overLimit ? chars.slice(0, MAX_CHARS).join('') : text
   const deferred = useDeferredValue(clamped)
 
-  const tokens = useMemo<Token[]>(() => {
-    if (!engine) return []
-    return tokenize(deferred, engine, {
-      useWordDictionary,
-      // The custom-dictionary editor is hidden from the UI, so nothing feeds
-      // this. `parseUserDict` and the panel are kept for when it comes back.
-      userDict: [],
-      overrides,
-    })
-  }, [engine, deferred, useWordDictionary, overrides])
+  const retryLoad = () => {
+    requestSeqRef.current += 1
+    jyutpingClient.reset()
+    setEngineReady(false)
+    setEngineFailed(false)
+    setTableFailed(false)
+    setLoadAttempt((n) => n + 1)
+    if (!deferred) {
+      warmEngine()
+    }
+  }
+
+  // Until the scheme's table arrives every reading would render in Jyutping and
+  // be counted as "no spelling in this scheme", so treat that as still loading.
+  const schemeReady = scheme === 'jyutping' || table !== null
+  const ready = engineReady && schemeReady
+  const loadFailed = engineFailed || (tableFailed && scheme !== 'jyutping')
+
+  useEffect(() => {
+    if (!deferred) {
+      requestSeqRef.current += 1
+      return
+    }
+    let cancelled = false
+    const seq = ++requestSeqRef.current
+    jyutpingClient
+      .tokenize(deferred, {
+        useWordDictionary,
+        // The custom-dictionary editor is hidden from the UI, so nothing feeds
+        // this. `parseUserDict` and the panel are kept for when it comes back.
+        userDict: [],
+        overrides: {},
+      })
+      .then(
+        (result) => {
+          if (cancelled || result.stale || seq !== requestSeqRef.current) return
+          setEngineReady(true)
+          setEngineFailed(false)
+          setBaseTokens(result.tokens)
+        },
+        () => {
+          if (cancelled || seq !== requestSeqRef.current) return
+          setEngineReady(false)
+          setEngineFailed(true)
+        },
+      )
+    return () => {
+      cancelled = true
+    }
+  }, [deferred, useWordDictionary, loadAttempt])
+
+  const tokens = useMemo<Token[]>(
+    () => (deferred ? applyTokenOverrides(baseTokens, overrides) : []),
+    [deferred, baseTokens, overrides],
+  )
 
   const pieces = useMemo(
     () => respellTokens(tokens, scheme, table),
@@ -199,6 +242,7 @@ export function Converter() {
     // Streaming straight into the textarea means the annotation below rebuilds
     // as the rewrite arrives, rather than jumping at the end.
     setText('')
+    setBaseTokens([])
 
     const restore = (error: StringKey) => {
       setText(before)
@@ -248,6 +292,7 @@ export function Converter() {
 
   const loadSample = () => {
     cancelTranslate()
+    warmEngine()
     setText(SAMPLE)
     setOverrides({})
     resetTranslateState()
@@ -256,12 +301,14 @@ export function Converter() {
   const clearInput = () => {
     cancelTranslate()
     setText('')
+    setBaseTokens([])
     setOverrides({})
     resetTranslateState()
   }
 
   const editInput = (value: string) => {
     setText(value)
+    if (!value) setBaseTokens([])
     // An override is keyed `${offset}:${char}`; once an edit moves that
     // character, the key would otherwise re-attach to whatever lands there next.
     setOverrides((current) => {
@@ -350,6 +397,7 @@ export function Converter() {
         <textarea
           id="source-text"
           value={text}
+          onFocus={warmEngine}
           onChange={(event) => editInput(event.target.value)}
           onKeyDown={(event) => {
             // Enter mid-IME confirms a candidate; only a finished Cmd/Ctrl+Enter
@@ -440,7 +488,7 @@ export function Converter() {
                 <Button onClick={retryLoad}>{t('result.retry')}</Button>
               </div>
             </div>
-          ) : !ready && text ? (
+          ) : (!ready || pieces.length === 0) && text ? (
             <p className="py-12 text-center text-sm text-[var(--text-faint)]">
               {t('result.loading')}
             </p>

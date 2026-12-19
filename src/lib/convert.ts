@@ -158,6 +158,26 @@ function applyOverrides(tokens: Token[], overrides: Record<string, string>) {
   }
 }
 
+/**
+ * Returns a copy of `tokens` with manual overrides applied without mutating
+ * the base array. Used by the UI thread so override clicks stay instant while
+ * base tokenization runs in a Web Worker.
+ */
+export function applyTokenOverrides(
+  tokens: Token[],
+  overrides: Record<string, string>,
+): Token[] {
+  if (tokens.length === 0 || Object.keys(overrides).length === 0) return tokens
+  let changed = false
+  const next = tokens.map((token) => {
+    const reading = overrides[overrideKey(token)]
+    if (reading === undefined) return token
+    changed = true
+    return { ...token, jyutping: reading, source: 'manual' as const }
+  })
+  return changed ? next : tokens
+}
+
 export interface Piece extends Token {
   /** The reading spelt in the selected scheme, or null when unavailable. */
   phonetic: string | null
