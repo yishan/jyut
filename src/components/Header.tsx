@@ -3,6 +3,14 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { LANGS, useI18n } from '@/lib/i18n'
 import { THEME_COLOR } from '@/lib/theme'
+import { Segmented } from './ui'
+
+const LANG_OPTIONS = LANGS.map((option) => ({
+  value: option.id,
+  label: option.short,
+  ariaLabel: option.full,
+  title: option.full,
+}))
 
 /*
  * The `dark` class on <html> is the source of truth — the inline script in the
@@ -50,6 +58,7 @@ function ThemeToggle() {
       onClick={toggle}
       title={t('ui.theme')}
       aria-label={t('ui.theme')}
+      aria-pressed={dark}
       className="theme"
     >
       {dark ? (
@@ -83,19 +92,13 @@ export function Header() {
           {t('app.title')} <span lang="en">Jyutping Converter</span>
         </span>
       </h1>
-      <div role="group" aria-label={t('ui.lang')}>
-        {LANGS.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            aria-pressed={lang === option.id}
-            aria-label={option.full}
-            onClick={() => setLang(option.id)}
-          >
-            {option.short}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        unstyled
+        label={t('ui.lang')}
+        value={lang}
+        onChange={setLang}
+        options={LANG_OPTIONS}
+      />
       <ThemeToggle />
     </header>
   )

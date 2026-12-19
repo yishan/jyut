@@ -1,5 +1,6 @@
 'use client'
 
+import { useId } from 'react'
 import { SCHEMES, type SchemeId } from '@/lib/schemes'
 import type { FormatOptions } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
@@ -23,13 +24,17 @@ export function SettingsPanel({
   onUseWordDictionary,
 }: Props) {
   const { t, lang } = useI18n()
-
+  const schemeLabelId = useId()
 
   return (
     <div className="grid gap-4">
       <Card className="p-5">
-        <SectionLabel>{t('scheme.label')}</SectionLabel>
-        <div className="mt-3 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+        <SectionLabel id={schemeLabelId}>{t('scheme.label')}</SectionLabel>
+        <div
+          role="group"
+          aria-labelledby={schemeLabelId}
+          className="mt-3 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3"
+        >
           {SCHEMES.map((option) => {
             const active = option.id === scheme
             return (

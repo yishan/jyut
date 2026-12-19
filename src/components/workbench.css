@@ -54,7 +54,8 @@
 .workbench .modes button {
   padding-inline: 18px;
 }
-.workbench button[aria-pressed='true'],
+.workbench button[aria-pressed='true']:not(.theme),
+.workbench button[role='radio'][aria-checked='true'],
 .workbench .go {
   background: var(--accent);
   color: white;
@@ -137,7 +138,8 @@
   font-size: 26px;
 }
 .workbench i,
-.workbench button[aria-pressed='true'],
+.workbench button[aria-pressed='true']:not(.theme),
+.workbench button[role='radio'][aria-checked='true'],
 .workbench .go {
   background: var(--accent);
   color: #08271f;
@@ -311,7 +313,7 @@ html:not(.dark) .workbench {
 html:not(.dark) .workbench :is(.theme, .modes) {
   background: #e6f0ed;
 }
-html:not(.dark) .workbench :is(i, button[aria-pressed='true'], .go) {
+html:not(.dark) .workbench :is(i, button[aria-pressed='true']:not(.theme), button[role='radio'][aria-checked='true'], .go) {
   color: white;
 }
 html:not(.dark) .workbench .desk {
@@ -477,7 +479,7 @@ html:not(.dark) .workbench .reading footer button:last-child {
 .workbench .mast button {
   min-width: 44px;
 }
-.workbench .mast [role='group'] {
+.workbench .mast :is([role='group'], [role='radiogroup']) {
   display: flex;
 }
 .workbench .wb-result rt[class*='vermilion'] {
