@@ -6,6 +6,11 @@ import {
   TRANSLATE_TEMPERATURE,
 } from '@/lib/cantonesePrompt'
 import { TRAILER_MARK } from '@/lib/translate'
+import {
+  clientIp,
+  createRateLimiter,
+  parseTrustedProxyHops,
+} from '@/lib/rateLimit'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -13,36 +18,8 @@ export const dynamic = 'force-dynamic'
 // Overridable so the route can be pointed at a proxy or a local mock.
 const DEEPSEEK_ENDPOINT = `${process.env.DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com'}/chat/completions`
 
-/**
- * Best-effort abuse brake. Serverless instances don't share memory, so this
- * bounds a single hot instance rather than the deployment as a whole — it is a
- * floor, not the real defence. Put a proper rate limit in front of the route
- * (Vercel Firewall, or a Redis-backed limiter) before advertising this widely.
- */
-const WINDOW_MS = 5 * 60_000
-const MAX_PER_WINDOW = 20
-const hits = new Map<string, number[]>()
-
-function overLimit(ip: string): boolean {
-  const now = Date.now()
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS)
-  recent.push(now)
-  hits.set(ip, recent)
-
-  // The map would otherwise grow without bound on a long-lived instance.
-  if (hits.size > 5000) {
-    for (const [key, times] of hits) {
-      if (times.every((t) => now - t >= WINDOW_MS)) hits.delete(key)
-    }
-  }
-
-  return recent.length > MAX_PER_WINDOW
-}
-
-const clientIp = (request: NextRequest) =>
-  request.headers.get('x-forwarded-for')?.split(',')[0].trim() ??
-  request.headers.get('x-real-ip') ??
-  'unknown'
+const TRUSTED_PROXY_HOPS = parseTrustedProxyHops(process.env.TRUSTED_PROXY_HOPS)
+const rateLimiter = createRateLimiter()
 
 const fail = (error: string, status: number) =>
   Response.json({ error }, { status })
@@ -67,7 +44,9 @@ export async function POST(request: NextRequest) {
   const apiKey = process.env.DEEPSEEK_API_KEY
   if (!apiKey) return fail('translate_unconfigured', 503)
 
-  if (overLimit(clientIp(request))) return fail('rate_limited', 429)
+  if (rateLimiter.overLimit(clientIp(request.headers, TRUSTED_PROXY_HOPS))) {
+    return fail('rate_limited', 429)
+  }
 
   let text: unknown
   try {
