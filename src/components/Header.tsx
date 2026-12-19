@@ -59,11 +59,17 @@ function ThemeToggle() {
       title={t('ui.theme')}
       aria-label={t('ui.theme')}
       aria-pressed={dark}
-      className="relative rounded-lg border p-2 text-[var(--text-secondary)] transition-press before:absolute before:-inset-[5px] hover:bg-[var(--surface-sunken)] hover:text-[var(--text-primary)]"
+      className="theme"
     >
       {dark ? (
         <svg viewBox="0 0 24 24" className="size-4" fill="currentColor" aria-hidden="true">
-          <path d="M12 4V2m0 20v-2m8-8h2M2 12h2m13.66-5.66 1.41-1.41M4.93 19.07l1.41-1.41m0-11.32L4.93 4.93m14.14 14.14-1.41-1.41" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" />
+          <path
+            d="M12 4V2m0 20v-2m8-8h2M2 12h2m13.66-5.66 1.41-1.41M4.93 19.07l1.41-1.41m0-11.32L4.93 4.93m14.14 14.14-1.41-1.41"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            fill="none"
+          />
           <circle cx="12" cy="12" r="4" />
         </svg>
       ) : (
@@ -79,24 +85,21 @@ export function Header() {
   const { t, lang, setLang } = useI18n()
 
   return (
-    <header className="flex items-start justify-between gap-4">
-      <div>
-        <h1 className="font-display text-3xl tracking-tight sm:text-4xl">
-          {t('app.title')}
-        </h1>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">{t('app.tagline')}</p>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2">
-        <Segmented
-          compact
-          label={t('ui.lang')}
-          value={lang}
-          onChange={setLang}
-          options={LANG_OPTIONS}
-        />
-        <ThemeToggle />
-      </div>
+    <header className="mast">
+      <h1>
+        <i aria-hidden="true">粵</i>
+        <span>
+          {t('app.title')} <span lang="en">Jyutping Converter</span>
+        </span>
+      </h1>
+      <Segmented
+        unstyled
+        label={t('ui.lang')}
+        value={lang}
+        onChange={setLang}
+        options={LANG_OPTIONS}
+      />
+      <ThemeToggle />
     </header>
   )
 }

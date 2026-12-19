@@ -65,12 +65,14 @@ export function Segmented<T extends string>({
   onChange,
   label,
   compact = false,
+  unstyled = false,
 }: {
   value: T
   options: SegmentedOption<T>[]
   onChange: (value: T) => void
   label: string
   compact?: boolean
+  unstyled?: boolean
 }) {
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([])
   const activeIndex = options.findIndex((option) => option.value === value)
@@ -98,9 +100,11 @@ export function Segmented<T extends string>({
       role="radiogroup"
       aria-label={label}
       className={
-        compact
-          ? 'flex gap-0.5 rounded-lg bg-[var(--surface-sunken)] p-0.5'
-          : 'flex gap-1 rounded-xl bg-[var(--surface-sunken)] p-1'
+        unstyled
+          ? undefined
+          : compact
+            ? 'flex gap-0.5 rounded-lg bg-[var(--surface-sunken)] p-0.5'
+            : 'flex gap-1 rounded-xl bg-[var(--surface-sunken)] p-1'
       }
     >
       {options.map((option, index) => {
@@ -120,15 +124,19 @@ export function Segmented<T extends string>({
             tabIndex={isTabStop ? 0 : -1}
             onClick={() => onChange(option.value)}
             onKeyDown={(event) => handleKeyDown(event, index)}
-            className={`${
-              compact
-                ? 'relative rounded-md px-2.5 py-1.5 text-sm transition-press before:absolute before:-inset-y-1.5 before:inset-x-0'
-                : 'flex-1 rounded-lg px-2 py-1.5 text-xs leading-snug transition-press sm:px-3 sm:text-sm'
-            } ${
-              active
-                ? 'bg-[var(--surface-raised)] text-[var(--text-primary)] shadow-sm'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
+            className={
+              unstyled
+                ? undefined
+                : `${
+                    compact
+                      ? 'relative rounded-md px-2.5 py-1.5 text-sm transition-press before:absolute before:-inset-y-1.5 before:inset-x-0'
+                      : 'flex-1 rounded-lg px-2 py-1.5 text-xs leading-snug transition-press sm:px-3 sm:text-sm'
+                  } ${
+                    active
+                      ? 'bg-[var(--surface-raised)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`
+            }
           >
             {option.label}
           </button>

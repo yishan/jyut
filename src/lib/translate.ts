@@ -10,7 +10,7 @@ export type TranslateError =
   | 'network'
 
 export class TranslateFailure extends Error {
-  constructor(readonly code: TranslateError) {
+  constructor(readonly code: TranslateError, readonly retryAfter = 0) {
     super(code)
   }
 }
@@ -78,6 +78,10 @@ export async function streamTranslation(
       if (typeof body?.error === 'string') code = body.error as TranslateError
     } catch {
       // Non-JSON error body — keep the generic code.
+    }
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get('retry-after'))
+      throw new TranslateFailure('rate_limited', seconds > 0 ? Math.min(3600, Math.ceil(seconds)) : 60)
     }
     throw new TranslateFailure(code)
   }
