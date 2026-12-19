@@ -1,6 +1,20 @@
 'use client'
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { loadToJyutping, tokenize, respellTokens, type JyutpingEngine } from '@/lib/convert'
+import {
+  createIncrementalTokenizer,
+  loadToJyutping,
+  tokenize,
+  respellTokens,
+  type IncrementalTokenizer,
+  type JyutpingEngine,
+  type Piece,
+} from '@/lib/convert'
+import {
+  clampCodePoints,
+  createStreamCoalescer,
+  type StreamCoalescer,
+} from '@/lib/streamCoalescer'
+import type { DictEntry } from '@/lib/userDict'
 import { loadPingyam, type SchemeTable } from '@/lib/pingyam'
 import { DEFAULT_FORMAT, toPlainText, type FormatOptions } from '@/lib/format'
 import { SCHEMES, DEFAULT_SCHEME, type SchemeId } from '@/lib/schemes'
@@ -13,6 +27,12 @@ import { TRANSLATE_MAX_CHARS } from '@/lib/cantonesePrompt'
 import { useSpeech } from '@/lib/tts'
 import { Header } from './Header'
 import './workbench.css'
+
+const MAX_CHARS = 5000
+const STREAM_FLUSH_MS = 50
+const EMPTY_USER_DICT: DictEntry[] = []
+const EMPTY_OVERRIDES: Record<string, string> = {}
+
 const traditional: Record<string, string> = {
   '翻译已停止，已保留当前内容': '翻譯已停止，已保留目前內容',
   '内容被过滤，请修改原文': '內容被過濾，請修改原文',
@@ -34,6 +54,15 @@ const samples = [
   '銀行要求我星期一去開戶。',
 ]
 
+interface StreamSnapshot {
+  text: string
+  pieces: Piece[]
+  engine: JyutpingEngine
+  useWordDictionary: boolean
+  scheme: SchemeId
+  table: SchemeTable | null
+}
+
 export function Converter() {
   const { t, lang } = useI18n()
   const zh = (simple: string, traditional: string) => (lang === 'zh-Hans' ? simple : traditional)
@@ -52,12 +81,26 @@ export function Converter() {
     [busy, wait] = useState(false)
   const [failed, fail] = useState(false)
   const controller = useRef<AbortController | null>(null)
+  const streamCoalescerRef = useRef<StreamCoalescer<string> | null>(null)
+  const streamTokenizerRef = useRef<IncrementalTokenizer | null>(null)
+  const [streamSnapshot, setStreamSnapshot] = useState<StreamSnapshot | null>(null)
   const speech = useSpeech()
+
+  const cancelStream = () => {
+    streamCoalescerRef.current?.cancel()
+    streamCoalescerRef.current = null
+    streamTokenizerRef.current?.reset()
+    streamTokenizerRef.current = null
+  }
+
   useEffect(() => {
     loadToJyutping()
       .then((e) => load(() => e))
       .catch(() => fail(true))
-    return () => controller.current?.abort()
+    return () => {
+      cancelStream()
+      controller.current?.abort()
+    }
   }, [])
   const [cooldown, setCooldown] = useState(0)
   const [notice, notify] = useState('')
@@ -66,79 +109,7 @@ export function Converter() {
     const timer = setTimeout(() => setCooldown((n) => n - 1), 1000)
     return () => clearTimeout(timer)
   }, [cooldown])
-  function edit(s: string) {
-    notify('')
-    setCopied(-1)
-    setOverrides((current) =>
-      translate || !s
-        ? {}
-        : Object.fromEntries(
-            Object.entries(current).filter(([key]) => {
-              const [offset, char] = key.split(':')
-              return s.startsWith(char, Number(offset))
-            }),
-          ),
-    )
-    controller.current?.abort()
-    speech.stop()
-    wait(false)
-    write(s)
-    result('')
-    tell('')
-  }
-  const count = Array.from(text).length
-  const tooLong = count > TRANSLATE_MAX_CHARS
-  function stop() {
-    controller.current?.abort()
-    wait(false)
-    notify('翻译已停止，已保留当前内容')
-  }
-  async function run() {
-    if (!translate || busy || cooldown || tooLong || !text.trim()) return
-    notify('')
-    setCopied(-1)
-    setOverrides({})
-    speech.stop()
-    const c = new AbortController()
-    controller.current = c
-    wait(true)
-    tell('')
-    let received = false
-    try {
-      const r = await streamTranslation(
-        text,
-        (t) => {
-          if (!c.signal.aborted && t.trim()) {
-            received = true
-            result(t)
-          }
-        },
-        c.signal,
-      )
-      if (c.signal.aborted) return
-      if (r.finish === 'content_filter') notify('内容被过滤，请修改原文')
-      else if (!r.text.trim()) notify('未收到译文，请重试')
-      else if (r.finish !== 'stop') notify('译文不完整，请重试')
-    } catch (error) {
-      if (c.signal.aborted) return
-      const code = error instanceof TranslateFailure ? error.code : 'network'
-      if (error instanceof TranslateFailure && error.retryAfter) setCooldown(error.retryAfter)
-      notify(
-        code === 'rate_limited'
-          ? '请求频繁或服务繁忙'
-          : received
-            ? '翻译中断，当前译文不完整'
-            : code === 'translate_unconfigured'
-              ? '翻译密钥未配置或无效，请检查服务端配置'
-              : code === 'upstream_unreachable'
-                ? '无法连接翻译服务，请稍后重试'
-                : '翻译中断，请重试',
-      )
-    } finally {
-      if (!c.signal.aborted) wait(false)
-    }
-  }
-  const value = translate ? out : Array.from(text).slice(0, 5000).join('')
+
   const [scheme, setScheme] = usePersisted<SchemeId>('jyut.scheme', DEFAULT_SCHEME)
   const [formatOptions, setFormat] = usePersisted<FormatOptions>('jyut.format', DEFAULT_FORMAT)
   const [useWordDictionary, setUseWordDictionary] = usePersisted('jyut.wordDict', true)
@@ -166,7 +137,152 @@ export function Converter() {
     }
   }, [scheme, table, loadAttempt])
 
+  const ready = !!engine && (scheme === 'jyutping' || !!table)
+  const streamConfigRef = useRef({
+    engine,
+    ready,
+    useWordDictionary,
+    scheme,
+    table,
+  })
+  useEffect(() => {
+    streamConfigRef.current = {
+      engine,
+      ready,
+      useWordDictionary,
+      scheme,
+      table,
+    }
+  }, [engine, ready, useWordDictionary, scheme, table])
+
+  function edit(s: string) {
+    notify('')
+    setCopied(-1)
+    setOverrides((current) =>
+      translate || !s
+        ? {}
+        : Object.fromEntries(
+            Object.entries(current).filter(([key]) => {
+              const [offset, char] = key.split(':')
+              return s.startsWith(char, Number(offset))
+            }),
+          ),
+    )
+    cancelStream()
+    setStreamSnapshot(null)
+    controller.current?.abort()
+    speech.stop()
+    wait(false)
+    write(s)
+    result('')
+    tell('')
+  }
+  const { count, clamped: clampedText } = useMemo(() => clampCodePoints(text, MAX_CHARS), [text])
+  const tooLong = count > TRANSLATE_MAX_CHARS
+  function stop() {
+    cancelStream()
+    controller.current?.abort()
+    wait(false)
+    notify('翻译已停止，已保留当前内容')
+  }
+  async function run() {
+    if (!translate || busy || cooldown || tooLong || !text.trim()) return
+    notify('')
+    setCopied(-1)
+    setOverrides({})
+    speech.stop()
+    cancelStream()
+    setStreamSnapshot(null)
+    const c = new AbortController()
+    const tokenizer = createIncrementalTokenizer()
+    controller.current = c
+    streamTokenizerRef.current = tokenizer
+    wait(true)
+    tell('')
+    let received = false
+
+    const applyStreamText = (partial: string, finalize = false) => {
+      result(partial)
+      const cfg = streamConfigRef.current
+      if (!cfg.engine || !cfg.ready) return
+      const opts = {
+        useWordDictionary: cfg.useWordDictionary,
+        userDict: EMPTY_USER_DICT,
+        overrides: EMPTY_OVERRIDES,
+      }
+      const { pieces: nextPieces } = finalize
+        ? tokenizer.finalize(partial, cfg.engine, opts, cfg.scheme, cfg.table)
+        : tokenizer.update(partial, cfg.engine, opts, cfg.scheme, cfg.table)
+      setStreamSnapshot({
+        text: partial,
+        pieces: nextPieces,
+        engine: cfg.engine,
+        useWordDictionary: cfg.useWordDictionary,
+        scheme: cfg.scheme,
+        table: cfg.table,
+      })
+    }
+
+    const coalescer = createStreamCoalescer<string>(
+      (partial) => {
+        if (!c.signal.aborted) applyStreamText(partial, false)
+      },
+      { intervalMs: STREAM_FLUSH_MS },
+    )
+    streamCoalescerRef.current = coalescer
+
+    try {
+      const r = await streamTranslation(
+        text,
+        (partial) => {
+          if (!c.signal.aborted && partial.trim()) {
+            received = true
+            coalescer.push(partial)
+          }
+        },
+        c.signal,
+      )
+      coalescer.cancel()
+      if (c.signal.aborted) return
+      if (r.text.trim()) {
+        applyStreamText(r.text, true)
+      } else {
+        tokenizer.reset()
+      }
+      if (r.finish === 'content_filter') notify('内容被过滤，请修改原文')
+      else if (!r.text.trim()) notify('未收到译文，请重试')
+      else if (r.finish !== 'stop') notify('译文不完整，请重试')
+    } catch (error) {
+      coalescer.cancel()
+      tokenizer.reset()
+      if (c.signal.aborted) return
+      const code = error instanceof TranslateFailure ? error.code : 'network'
+      if (error instanceof TranslateFailure && error.retryAfter) setCooldown(error.retryAfter)
+      notify(
+        code === 'rate_limited'
+          ? '请求频繁或服务繁忙'
+          : received
+            ? '翻译中断，当前译文不完整'
+            : code === 'translate_unconfigured'
+              ? '翻译密钥未配置或无效，请检查服务端配置'
+              : code === 'upstream_unreachable'
+                ? '无法连接翻译服务，请稍后重试'
+                : '翻译中断，请重试',
+      )
+    } finally {
+      if (controller.current === c) {
+        streamCoalescerRef.current?.cancel()
+        streamCoalescerRef.current = null
+        streamTokenizerRef.current = null
+        controller.current = null
+        if (!c.signal.aborted) wait(false)
+      }
+    }
+  }
+  const value = translate ? out : clampedText
+
   const pick = (key: string, reading: string | null) => {
+    setStreamSnapshot(null)
     setOverrides((current) => {
       const next = { ...current }
       if (reading === null) delete next[key]
@@ -174,15 +290,26 @@ export function Converter() {
       return next
     })
   }
-  const ready = !!engine && (scheme === 'jyutping' || !!table)
-  const pieces = useMemo(() => {
-    if (!engine || !ready) return []
+  const streamSnapshotMatches =
+    translate &&
+    streamSnapshot !== null &&
+    streamSnapshot.text === value &&
+    streamSnapshot.engine === engine &&
+    streamSnapshot.useWordDictionary === useWordDictionary &&
+    streamSnapshot.scheme === scheme &&
+    streamSnapshot.table === table &&
+    Object.keys(overrides).length === 0
+
+  const fullPieces = useMemo(() => {
+    if (!engine || !ready || streamSnapshotMatches) return []
     return respellTokens(
-      tokenize(value, engine, { useWordDictionary, userDict: [], overrides }),
+      tokenize(value, engine, { useWordDictionary, userDict: EMPTY_USER_DICT, overrides }),
       scheme,
       table,
     )
-  }, [engine, ready, value, useWordDictionary, overrides, scheme, table])
+  }, [engine, ready, value, useWordDictionary, overrides, scheme, table, streamSnapshotMatches])
+
+  const pieces = streamSnapshotMatches ? streamSnapshot.pieces : fullPieces
   const missing = pieces.filter((p) => p.unmapped).length
   function retry() {
     setFailedScheme(null)
@@ -384,7 +511,7 @@ export function Converter() {
           }
         }}
       />
-      {!translate && count > 5000 && <small>{t('input.overLimit', { limit: 5000 })}</small>}
+      {!translate && count > MAX_CHARS && <small>{t('input.overLimit', { limit: MAX_CHARS })}</small>}
       {translate && (
         <small role="status">
           {tooLong
@@ -398,7 +525,7 @@ export function Converter() {
       {translate && msg && <small role="status">{localize(msg)}</small>}
       <footer>
         <small>
-          {count} / {translate ? TRANSLATE_MAX_CHARS : 5000}
+          {count} / {translate ? TRANSLATE_MAX_CHARS : MAX_CHARS}
         </small>
         <button onClick={() => edit('')}>{t('input.clear')}</button>
         {translate && (
