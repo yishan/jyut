@@ -1,5 +1,5 @@
 import type { SchemeId } from './schemes'
-import { respell, type PingyamTable } from './pingyam'
+import { respell, type SchemeTable } from './pingyam'
 import type { DictEntry } from './userDict'
 
 export type ReadingSource = 'auto' | 'word' | 'user' | 'manual'
@@ -169,7 +169,7 @@ export interface Piece extends Token {
 export function respellTokens(
   tokens: Token[],
   scheme: SchemeId,
-  table: PingyamTable | null,
+  table: SchemeTable | null,
 ): Piece[] {
   return tokens.map((token) => {
     if (token.jyutping === null) {
