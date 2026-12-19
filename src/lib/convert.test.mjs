@@ -35,9 +35,22 @@ const { clampCodePoints, createStreamCoalescer } = await import(
 )
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const pingyamTable = JSON.parse(
-  readFileSync(resolve(__dirname, '../../public/data/pingyam.json'), 'utf8'),
-)
+const schemeTables = new Map()
+function loadSchemeTable(scheme) {
+  if (scheme === 'jyutping') return null
+  if (!schemeTables.has(scheme)) {
+    schemeTables.set(
+      scheme,
+      JSON.parse(
+        readFileSync(
+          resolve(__dirname, `../../public/data/pingyam/${scheme}.json`),
+          'utf8',
+        ),
+      ),
+    )
+  }
+  return schemeTables.get(scheme)
+}
 
 const BASE_SENTENCES = [
   '咁啱老世要求佢等陣要開會，剩低嘅嘢我會搞掂㗎喇。',
@@ -121,7 +134,7 @@ describe('createIncrementalTokenizer', () => {
     const expectedTokens = tokenize(sample, ToJyutping, options)
 
     for (const scheme of PINGYAM_COLUMNS) {
-      const table = scheme === 'jyutping' ? null : pingyamTable
+      const table = loadSchemeTable(scheme)
       const incremental = createIncrementalTokenizer()
       let accumulated = ''
       for (const chunk of chunks) {
@@ -177,7 +190,7 @@ describe('createIncrementalTokenizer', () => {
       accumulated += chunks[i]
       const useWordDictionary = i >= Math.floor(chunks.length / 2)
       const scheme = i >= Math.floor(chunks.length / 3) ? 'yale-dia' : 'jyutping'
-      const table = scheme === 'jyutping' ? null : pingyamTable
+      const table = loadSchemeTable(scheme)
       incremental.update(
         accumulated,
         ToJyutping,
@@ -188,15 +201,16 @@ describe('createIncrementalTokenizer', () => {
     }
 
     const finalOptions = { useWordDictionary: true, userDict: [], overrides: {} }
+    const yaleTable = loadSchemeTable('yale-dia')
     const result = incremental.finalize(
       accumulated,
       ToJyutping,
       finalOptions,
       'yale-dia',
-      pingyamTable,
+      yaleTable,
     )
     const expectedTokens = tokenize(sample, ToJyutping, finalOptions)
-    const expectedPieces = respellTokens(expectedTokens, 'yale-dia', pingyamTable)
+    const expectedPieces = respellTokens(expectedTokens, 'yale-dia', yaleTable)
     assert.deepEqual(result.tokens, expectedTokens)
     assert.deepEqual(result.pieces, expectedPieces)
   })

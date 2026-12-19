@@ -1,5 +1,5 @@
 import type { SchemeId } from './schemes'
-import { respell, type PingyamTable } from './pingyam'
+import { respell, type SchemeTable } from './pingyam'
 import type { DictEntry } from './userDict'
 
 export type ReadingSource = 'auto' | 'word' | 'user' | 'manual'
@@ -153,7 +153,7 @@ export interface IncrementalTokenizer {
     toJyutping: JyutpingEngine,
     options: TokenizeOptions,
     scheme: SchemeId,
-    table: PingyamTable | null,
+    table: SchemeTable | null,
   ): IncrementalResult
   /**
    * Tokenizes any remaining uncommitted trailing segment, returns the final
@@ -164,7 +164,7 @@ export interface IncrementalTokenizer {
     toJyutping: JyutpingEngine,
     options: TokenizeOptions,
     scheme: SchemeId,
-    table: PingyamTable | null,
+    table: SchemeTable | null,
   ): IncrementalResult
   /** Clears all committed and trailing buffers. */
   reset(): void
@@ -189,7 +189,7 @@ export function createIncrementalTokenizer(): IncrementalTokenizer {
   let lastUseWordDictionary: boolean | null = null
   let lastOverrides: Record<string, string> | null = null
   let lastScheme: SchemeId | null = null
-  let lastTable: PingyamTable | null = null
+  let lastTable: SchemeTable | null = null
   let lastResult: IncrementalResult | null = null
 
   const reset = () => {
@@ -212,7 +212,7 @@ export function createIncrementalTokenizer(): IncrementalTokenizer {
     toJyutping: JyutpingEngine,
     options: TokenizeOptions,
     scheme: SchemeId,
-    table: PingyamTable | null,
+    table: SchemeTable | null,
   ): IncrementalResult => {
     // If a custom user dictionary is supplied, an entry could theoretically
     // span a non-Han character; fall back to full tokenization for safety.
@@ -313,7 +313,7 @@ export function createIncrementalTokenizer(): IncrementalTokenizer {
     toJyutping: JyutpingEngine,
     options: TokenizeOptions,
     scheme: SchemeId,
-    table: PingyamTable | null,
+    table: SchemeTable | null,
   ): IncrementalResult => {
     const result = update(text, toJyutping, options, scheme, table)
     reset()
@@ -385,7 +385,7 @@ export interface Piece extends Token {
 export function respellTokens(
   tokens: Token[],
   scheme: SchemeId,
-  table: PingyamTable | null,
+  table: SchemeTable | null,
 ): Piece[] {
   return tokens.map((token) => {
     if (token.jyutping === null) {
