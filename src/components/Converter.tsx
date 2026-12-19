@@ -2,11 +2,20 @@
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  createIncrementalTokenizer,
   loadToJyutping,
   respellTokens,
   tokenize,
+  type IncrementalTokenizer,
+  type Piece,
   type Token,
 } from '@/lib/convert'
+import {
+  clampCodePoints,
+  createStreamCoalescer,
+  type StreamCoalescer,
+} from '@/lib/streamCoalescer'
+import type { DictEntry } from '@/lib/userDict'
 import { loadPingyam, type PingyamTable } from '@/lib/pingyam'
 import { DEFAULT_SCHEME, type SchemeId } from '@/lib/schemes'
 import { DEFAULT_FORMAT, toPlainText, type FormatOptions } from '@/lib/format'
@@ -25,6 +34,9 @@ import { LayoutPicker, SettingsPanel } from './SettingsPanel'
 import { Button, Card, SectionLabel, SwapLabel } from './ui'
 
 const MAX_CHARS = 5000
+const STREAM_FLUSH_MS = 50
+const EMPTY_USER_DICT: DictEntry[] = []
+const EMPTY_OVERRIDES: Record<string, string> = {}
 const SAMPLE = '咁啱老世要求佢等陣要開會，剩低嘅嘢我會搞掂㗎喇。'
 
 /** Failures worth explaining specifically; everything else gets one message. */
@@ -42,6 +54,15 @@ const FINISH_WARNING: Record<Exclude<FinishReason, 'stop'>, StringKey> = {
 
 type Engine = Awaited<ReturnType<typeof loadToJyutping>>
 
+interface StreamSnapshot {
+  text: string
+  pieces: Piece[]
+  engine: Engine
+  useWordDictionary: boolean
+  scheme: SchemeId
+  table: PingyamTable | null
+}
+
 export function Converter() {
   const { t } = useI18n()
 
@@ -58,6 +79,9 @@ export function Converter() {
   // Holds the pre-rewrite text so a bad rewrite is one click away from undone.
   const [original, setOriginal] = useState<string | null>(null)
   const abortTranslate = useRef<AbortController | null>(null)
+  const streamCoalescerRef = useRef<StreamCoalescer<string> | null>(null)
+  const streamTokenizerRef = useRef<IncrementalTokenizer | null>(null)
+  const [streamSnapshot, setStreamSnapshot] = useState<StreamSnapshot | null>(null)
 
   const [engine, setEngine] = useState<Engine | null>(null)
   const [table, setTable] = useState<PingyamTable | null>(null)
@@ -112,26 +136,43 @@ export function Converter() {
   const ready = engine !== null && schemeReady
   const loadFailed = engineFailed || (tableFailed && scheme !== 'jyutping')
 
-  const chars = useMemo(() => Array.from(text), [text])
-  const overLimit = chars.length > MAX_CHARS
-  const clamped = overLimit ? chars.slice(0, MAX_CHARS).join('') : text
+  const streamConfigRef = useRef({ engine, useWordDictionary, scheme, table })
+  useEffect(() => {
+    streamConfigRef.current = { engine, useWordDictionary, scheme, table }
+  }, [engine, useWordDictionary, scheme, table])
+
+  const { count: charCount, overLimit, clamped } = useMemo(
+    () => clampCodePoints(text, MAX_CHARS),
+    [text],
+  )
   const deferred = useDeferredValue(clamped)
 
+  const streamSnapshotMatches =
+    streamSnapshot !== null &&
+    streamSnapshot.text === clamped &&
+    streamSnapshot.engine === engine &&
+    streamSnapshot.useWordDictionary === useWordDictionary &&
+    streamSnapshot.scheme === scheme &&
+    streamSnapshot.table === table &&
+    Object.keys(overrides).length === 0
+
   const tokens = useMemo<Token[]>(() => {
-    if (!engine) return []
+    if (!engine || streamSnapshotMatches) return []
     return tokenize(deferred, engine, {
       useWordDictionary,
       // The custom-dictionary editor is hidden from the UI, so nothing feeds
       // this. `parseUserDict` and the panel are kept for when it comes back.
-      userDict: [],
+      userDict: EMPTY_USER_DICT,
       overrides,
     })
-  }, [engine, deferred, useWordDictionary, overrides])
+  }, [engine, deferred, useWordDictionary, overrides, streamSnapshotMatches])
 
-  const pieces = useMemo(
-    () => respellTokens(tokens, scheme, table),
-    [tokens, scheme, table],
+  const fullPieces = useMemo(
+    () => (streamSnapshotMatches ? [] : respellTokens(tokens, scheme, table)),
+    [tokens, scheme, table, streamSnapshotMatches],
   )
+
+  const pieces = streamSnapshotMatches ? streamSnapshot.pieces : fullPieces
 
   const unmapped = useMemo(
     () => (ready ? pieces.filter((piece) => piece.unmapped).length : 0),
@@ -140,6 +181,7 @@ export function Converter() {
   const overrideCount = Object.keys(overrides).length
 
   const pick = (key: string, reading: string | null) => {
+    setStreamSnapshot(null)
     setOverrides((current) => {
       const next = { ...current }
       if (reading === null) delete next[key]
@@ -163,8 +205,17 @@ export function Converter() {
   const patchFormat = (patch: Partial<FormatOptions>) =>
     setFormat((current) => ({ ...current, ...patch }))
 
-  // Abandon an in-flight rewrite if the component goes away.
-  useEffect(() => () => abortTranslate.current?.abort(), [])
+  // Abandon an in-flight rewrite and cancel any pending flush if the component goes away.
+  useEffect(
+    () => () => {
+      streamCoalescerRef.current?.cancel()
+      streamCoalescerRef.current = null
+      streamTokenizerRef.current?.reset()
+      streamTokenizerRef.current = null
+      abortTranslate.current?.abort()
+    },
+    [],
+  )
 
   /**
    * Stops an in-flight rewrite. Every action that replaces the text (Clear,
@@ -172,6 +223,11 @@ export function Converter() {
    * textarea and silently undoes what the user just did.
    */
   const cancelTranslate = () => {
+    streamCoalescerRef.current?.cancel()
+    streamCoalescerRef.current = null
+    streamTokenizerRef.current?.reset()
+    streamTokenizerRef.current = null
+    setStreamSnapshot(null)
     abortTranslate.current?.abort()
     abortTranslate.current = null
     setTranslating(false)
@@ -189,18 +245,53 @@ export function Converter() {
     if (!source || translating) return
 
     const controller = new AbortController()
+    const tokenizer = createIncrementalTokenizer()
     abortTranslate.current = controller
+    streamTokenizerRef.current = tokenizer
 
     setTranslating(true)
     setTranslateError(null)
     setTranslateWarning(null)
     setOriginal(before)
     setOverrides({})
+    setStreamSnapshot(null)
     // Streaming straight into the textarea means the annotation below rebuilds
     // as the rewrite arrives, rather than jumping at the end.
     setText('')
 
+    const applyStreamText = (partial: string, finalize = false) => {
+      const { clamped: nextClamped } = clampCodePoints(partial, MAX_CHARS)
+      setText(partial)
+      const cfg = streamConfigRef.current
+      if (!cfg.engine) return
+      const opts = {
+        useWordDictionary: cfg.useWordDictionary,
+        userDict: EMPTY_USER_DICT,
+        overrides: EMPTY_OVERRIDES,
+      }
+      const { pieces: nextPieces } = finalize
+        ? tokenizer.finalize(nextClamped, cfg.engine, opts, cfg.scheme, cfg.table)
+        : tokenizer.update(nextClamped, cfg.engine, opts, cfg.scheme, cfg.table)
+      setStreamSnapshot({
+        text: nextClamped,
+        pieces: nextPieces,
+        engine: cfg.engine,
+        useWordDictionary: cfg.useWordDictionary,
+        scheme: cfg.scheme,
+        table: cfg.table,
+      })
+    }
+
+    const coalescer = createStreamCoalescer<string>(
+      (partial) => {
+        if (!controller.signal.aborted) applyStreamText(partial, false)
+      },
+      { intervalMs: STREAM_FLUSH_MS },
+    )
+    streamCoalescerRef.current = coalescer
+
     const restore = (error: StringKey) => {
+      setStreamSnapshot(null)
       setText(before)
       setOriginal(null)
       setTranslateError(error)
@@ -209,21 +300,28 @@ export function Converter() {
     try {
       const result = await streamTranslation(
         source,
-        // A chunk can already be queued when the user cancels; the signal check
-        // stops it landing on top of whatever they replaced the text with.
+        // Coalesce incoming chunks on a bounded interval; the signal check
+        // stops a late chunk from scheduling after cancellation.
         (partial) => {
-          if (!controller.signal.aborted) setText(partial)
+          if (!controller.signal.aborted) coalescer.push(partial)
         },
         controller.signal,
       )
+      coalescer.cancel()
       if (controller.signal.aborted) return
 
       if (!result.text.trim()) {
+        tokenizer.reset()
         restore('translate.err.empty_result')
-      } else if (result.finish !== 'stop') {
-        setTranslateWarning(FINISH_WARNING[result.finish])
+      } else {
+        applyStreamText(result.text, true)
+        if (result.finish !== 'stop') {
+          setTranslateWarning(FINISH_WARNING[result.finish])
+        }
       }
     } catch (error) {
+      coalescer.cancel()
+      tokenizer.reset()
       if (controller.signal.aborted || (error as Error).name === 'AbortError') return
       const code = error instanceof TranslateFailure ? error.code : 'upstream_error'
       const key = `translate.err.${code}` as StringKey
@@ -231,6 +329,9 @@ export function Converter() {
     } finally {
       // A cancelled run must not flip the flag back if a newer run owns it.
       if (abortTranslate.current === controller) {
+        streamCoalescerRef.current?.cancel()
+        streamCoalescerRef.current = null
+        streamTokenizerRef.current = null
         abortTranslate.current = null
         setTranslating(false)
       }
@@ -261,6 +362,7 @@ export function Converter() {
   }
 
   const editInput = (value: string) => {
+    setStreamSnapshot(null)
     setText(value)
     // An override is keyed `${offset}:${char}`; once an edit moves that
     // character, the key would otherwise re-attach to whatever lands there next.
@@ -374,7 +476,7 @@ export function Converter() {
 
         <div className="mt-2 flex items-center justify-between gap-3 text-xs text-[var(--text-faint)]">
           <span className="tabular-nums">
-            {chars.length} / {MAX_CHARS} {t('input.chars')}
+            {charCount} / {MAX_CHARS} {t('input.chars')}
           </span>
           {overLimit && (
             <span className="text-[var(--color-vermilion-500)] dark:text-[var(--color-vermilion-300)]">
