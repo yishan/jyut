@@ -28,18 +28,6 @@ const STRINGS = {
     'zh-Hans': '粤拼转换器',
     en: 'Jyutping Converter',
   },
-  'app.tagline': {
-    'zh-Hant': '漢字 → 廣東話拼音',
-    'zh-Hans': '汉字 → 广东话拼音',
-    en: 'Chinese characters → Cantonese romanisation',
-  },
-  'app.intro': {
-    'zh-Hant':
-      '輸入繁體或簡體漢字，即時標注粵語讀音。支援 11 種拼音方案、詞語分詞、多音字選字同語音朗讀，注音全部喺本機運算。亦可以將普通話或者其他語言改寫成地道粵文。',
-    'zh-Hans':
-      '输入繁体或简体汉字，即时标注粤语读音。支持 11 种拼音方案、词语分词、多音字选字和语音朗读，注音全部在本地设备运算。也可以把普通话或其他语言改写成地道粤文。',
-    en: 'Type traditional or simplified Chinese and get Cantonese readings instantly. Eleven romanisation schemes, word-level disambiguation, a picker for polyphonic characters and speech playback — annotation runs locally on your device. You can also rewrite Mandarin or another language as idiomatic Cantonese.',
-  },
 
   'input.label': { 'zh-Hant': '漢字輸入', 'zh-Hans': '汉字输入', en: 'Chinese input' },
   'input.placeholder': {
@@ -48,81 +36,12 @@ const STRINGS = {
     en: 'Type or paste Chinese text here…',
   },
   'input.clear': { 'zh-Hant': '清除', 'zh-Hans': '清除', en: 'Clear' },
-  'input.sample': { 'zh-Hant': '示例', 'zh-Hans': '示例', en: 'Sample' },
-  'input.chars': { 'zh-Hant': '字', 'zh-Hans': '字', en: 'chars' },
   'input.overLimit': {
     'zh-Hant': '已超出上限，只會轉換頭 {limit} 個字。',
     'zh-Hans': '已超出上限，只会转换前 {limit} 个字。',
     en: 'Over the limit — only the first {limit} characters are converted.',
   },
 
-  'translate.action': {
-    'zh-Hant': '譯做粵語',
-    'zh-Hans': '译成粤语',
-    en: 'To Cantonese',
-  },
-  'translate.running': {
-    'zh-Hant': '改寫緊⋯⋯',
-    'zh-Hans': '改写中⋯⋯',
-    en: 'Rewriting…',
-  },
-  'translate.undo': { 'zh-Hant': '還原原文', 'zh-Hans': '还原原文', en: 'Undo' },
-  'translate.hint': {
-    'zh-Hant': '將普通話或者其他語言改寫成地道粵文，然後即時標注粵拼。呢一步會將文字送去伺服器處理。',
-    'zh-Hans': '将普通话或其他语言改写成地道粤文，然后即时标注粤拼。这一步会将文字发送到服务器处理。',
-    en: 'Rewrites Mandarin or another language as idiomatic written Cantonese, then annotates it. This step sends your text to the server.',
-  },
-  'translate.err.translate_unconfigured': {
-    'zh-Hant': '伺服器未設定翻譯服務。',
-    'zh-Hans': '服务器未配置翻译服务。',
-    en: 'Translation is not configured on the server.',
-  },
-  'translate.err.rate_limited': {
-    'zh-Hant': '短時間內用得太密，等陣再試。',
-    'zh-Hans': '短时间内请求过多，请稍后再试。',
-    en: 'Too many requests — try again shortly.',
-  },
-  'translate.err.too_long': {
-    'zh-Hant': '翻譯上限 {limit} 字，請先縮短。',
-    'zh-Hans': '翻译上限 {limit} 字，请先缩短。',
-    en: 'Translation is capped at {limit} characters.',
-  },
-  'translate.err.generic': {
-    'zh-Hant': '改寫失敗，請再試一次。',
-    'zh-Hans': '改写失败，请重试。',
-    en: 'Rewrite failed — please try again.',
-  },
-  'translate.err.empty_result': {
-    'zh-Hant': '冇收到譯文，已經還原返原文。',
-    'zh-Hans': '没有收到译文，已还原原文。',
-    en: 'No rewrite came back, so your text was restored.',
-  },
-  'translate.warn.truncated': {
-    'zh-Hant': '譯文可能唔完整（中途截斷咗）。可以撳「還原原文」再試。',
-    'zh-Hans': '译文可能不完整（中途被截断）。可点「还原原文」后重试。',
-    en: 'The rewrite may be incomplete — it was cut off. Use Undo to try again.',
-  },
-  'translate.warn.filtered': {
-    'zh-Hant': '部分內容俾服務商過濾咗，譯文可能唔完整。',
-    'zh-Hans': '部分内容被服务商过滤，译文可能不完整。',
-    en: 'The provider filtered part of the text, so the rewrite may be incomplete.',
-  },
-
-  'result.title': { 'zh-Hant': '轉換結果', 'zh-Hans': '转换结果', en: 'Result' },
-  'result.copy': { 'zh-Hant': '複製', 'zh-Hans': '复制', en: 'Copy' },
-  'result.copied': { 'zh-Hant': '已複製', 'zh-Hans': '已复制', en: 'Copied' },
-  'result.empty': {
-    'zh-Hant': '轉換結果會喺呢度顯示。',
-    'zh-Hans': '转换结果会显示在这里。',
-    en: 'Your converted text will appear here.',
-  },
-  'result.speak': { 'zh-Hant': '朗讀', 'zh-Hans': '朗读', en: 'Speak' },
-  'result.stop': { 'zh-Hant': '停止', 'zh-Hans': '停止', en: 'Stop' },
-  'result.loading': {
-    'zh-Hant': '載入字典中⋯⋯',
-    'zh-Hans': '正在加载字典⋯⋯',
-    en: 'Loading dictionary…',
-  },
   'result.loadFailed': {
     'zh-Hant': '字典載入失敗，可能係網絡問題。',
     'zh-Hans': '字典加载失败，可能是网络问题。',
@@ -151,21 +70,6 @@ const STRINGS = {
     'zh-Hant': '只顯示拼音',
     'zh-Hans': '只显示拼音',
     en: 'Reading only',
-  },
-
-  'brackets.label': { 'zh-Hant': '括號', 'zh-Hans': '括号', en: 'Brackets' },
-  'brackets.none': { 'zh-Hant': '不加', 'zh-Hans': '不加', en: 'None' },
-  'brackets.square': { 'zh-Hant': '［］', 'zh-Hans': '［］', en: '[ ]' },
-  'brackets.round': { 'zh-Hant': '( )', 'zh-Hans': '( )', en: '( )' },
-  'brackets.fullwidth': { 'zh-Hant': '（）', 'zh-Hans': '（）', en: '（ ）' },
-  'brackets.lenticular': { 'zh-Hant': '【】', 'zh-Hans': '【】', en: '【 】' },
-  'brackets.custom': { 'zh-Hant': '自訂', 'zh-Hans': '自定义', en: 'Custom' },
-  'brackets.open': { 'zh-Hant': '開括號', 'zh-Hans': '左括号', en: 'Open' },
-  'brackets.close': { 'zh-Hant': '關括號', 'zh-Hans': '右括号', en: 'Close' },
-  'brackets.hint': {
-    'zh-Hant': '只影響「拼音跟喺漢字後面」同複製出嚟嘅文字。',
-    'zh-Hans': '只影响「拼音跟在汉字后面」和复制出来的文字。',
-    en: 'Applies to the inline layout and to copied text.',
   },
 
   'option.title': { 'zh-Hant': '轉換選項', 'zh-Hans': '转换选项', en: 'Options' },
@@ -283,21 +187,6 @@ const STRINGS = {
     'zh-Hans': '有 {n} 个字在这套方案中没有对应写法，保持粤拼显示。',
     en: '{n} character(s) have no spelling in this scheme and are left in Jyutping.',
   },
-  'notice.noVoice': {
-    'zh-Hant': '你部機冇安裝粵語語音，朗讀可能唔準或者用咗其他口音。',
-    'zh-Hans': '你的设备没有安装粤语语音，朗读可能不准或使用了其他口音。',
-    en: 'No Cantonese voice is installed on this device, so playback may use another accent.',
-  },
-  'notice.ttsUnsupported': {
-    'zh-Hant': '呢個瀏覽器唔支援語音朗讀。',
-    'zh-Hans': '这个浏览器不支持语音朗读。',
-    en: 'This browser does not support speech synthesis.',
-  },
-  'notice.overrides': {
-    'zh-Hant': '你手動改咗 {n} 個字嘅讀音。',
-    'zh-Hans': '你手动修改了 {n} 个字的读音。',
-    en: 'You have manually set {n} reading(s).',
-  },
   'notice.clearOverrides': {
     'zh-Hant': '全部還原',
     'zh-Hans': '全部恢复',
@@ -323,7 +212,6 @@ const STRINGS = {
     en: 'words.hk',
   },
 
-  'ui.settings': { 'zh-Hant': '設定', 'zh-Hans': '设置', en: 'Settings' },
   'ui.theme': { 'zh-Hant': '深色/淺色', 'zh-Hans': '深色/浅色', en: 'Toggle theme' },
   'ui.lang': { 'zh-Hant': '語言', 'zh-Hans': '语言', en: 'Language' },
 } as const
