@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { LANGS, useI18n } from '@/lib/i18n'
 import { THEME_COLOR } from '@/lib/theme'
+import { recordUsage } from '@/lib/usage'
 import { Segmented } from './ui'
 
 const LANG_OPTIONS = LANGS.map((option) => ({
@@ -41,6 +42,7 @@ function ThemeToggle() {
     const root = document.documentElement
     root.classList.add('no-transitions')
     root.classList.toggle('dark', next)
+    recordUsage('theme_changed', { theme: next ? 'dark' : 'light' })
     // Two frames: one to paint the new theme, one before transitions return.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => root.classList.remove('no-transitions')),
