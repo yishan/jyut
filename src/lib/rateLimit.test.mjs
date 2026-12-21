@@ -24,13 +24,44 @@ describe('parseTrustedProxyHops', () => {
 })
 
 describe('clientIp', () => {
-  it('prefers x-vercel-forwarded-for over x-real-ip and x-forwarded-for', () => {
+  it('prefers x-vercel-forwarded-for over x-real-ip and x-forwarded-for on Vercel', () => {
     const headers = new Headers({
       'x-vercel-forwarded-for': ' 198.51.100.42 ',
       'x-real-ip': '203.0.113.1',
       'x-forwarded-for': '192.0.2.1, 203.0.113.1',
     })
-    assert.equal(clientIp(headers), '198.51.100.42')
+    assert.equal(clientIp(headers, 1, true), '198.51.100.42')
+  })
+
+  it('ignores x-vercel-forwarded-for when not running on Vercel and honors it when VERCEL is set', () => {
+    const headers = new Headers({
+      'x-vercel-forwarded-for': '198.51.100.42',
+      'x-real-ip': '203.0.113.1',
+      'x-forwarded-for': '192.0.2.1, 203.0.113.2',
+    })
+    const vercelOnlyHeaders = new Headers({
+      'x-vercel-forwarded-for': '198.51.100.42',
+    })
+
+    const previousVercel = process.env.VERCEL
+    try {
+      delete process.env.VERCEL
+      assert.equal(clientIp(headers), '203.0.113.1')
+      assert.equal(clientIp(vercelOnlyHeaders), 'unknown')
+      assert.equal(clientIp(headers, 1, false), '203.0.113.1')
+
+      process.env.VERCEL = '1'
+      assert.equal(clientIp(headers), '198.51.100.42')
+      assert.equal(clientIp(vercelOnlyHeaders), '198.51.100.42')
+      // Even on Vercel, trustedProxyHops=0 ignores all proxy headers.
+      assert.equal(clientIp(headers, 0), 'unknown')
+    } finally {
+      if (previousVercel === undefined) {
+        delete process.env.VERCEL
+      } else {
+        process.env.VERCEL = previousVercel
+      }
+    }
   })
 
   it('prefers x-real-ip over spoofed leftmost x-forwarded-for', () => {
@@ -61,11 +92,16 @@ describe('clientIp', () => {
     assert.equal(clientIp(shortChain, 2), '203.0.113.1')
   })
 
-  it('ignores x-forwarded-for when trustedProxyHops is 0', () => {
+  it('ignores all proxy headers when trustedProxyHops is 0 or negative', () => {
     const headers = new Headers({
+      'x-vercel-forwarded-for': '198.51.100.42',
+      'x-real-ip': '203.0.113.11',
       'x-forwarded-for': '198.51.100.1, 203.0.113.1',
     })
     assert.equal(clientIp(headers, 0), 'unknown')
+    assert.equal(clientIp(headers, 0, true), 'unknown')
+    assert.equal(clientIp(headers, -1, true), 'unknown')
+    assert.equal(clientIp(headers, Number.NaN, true), 'unknown')
   })
 
   it('treats empty or whitespace-only headers as missing and falls back to unknown', () => {
@@ -77,16 +113,20 @@ describe('clientIp', () => {
           'x-real-ip': '',
           'x-forwarded-for': ' ,  , ',
         }),
+        1,
+        true,
       ),
       'unknown',
     )
-    // Empty x-vercel-forwarded-for falls through to x-real-ip.
+    // Empty x-vercel-forwarded-for falls through to x-real-ip in Vercel mode.
     assert.equal(
       clientIp(
         new Headers({
           'x-vercel-forwarded-for': '  ',
           'x-real-ip': ' 203.0.113.9 ',
         }),
+        1,
+        true,
       ),
       '203.0.113.9',
     )
@@ -149,6 +189,41 @@ describe('createRateLimiter', () => {
       )
       assert.equal(limiter.overLimit(spoofedXffOnly, now), true)
     }
+  })
+
+  it('prevents rate-limit bypass via spoofed proxy headers when trustedProxyHops is 0', () => {
+    const limiter = createRateLimiter({
+      windowMs: 5 * 60_000,
+      maxPerWindow: 20,
+    })
+    const now = 1_000_000
+
+    for (let i = 0; i < 20; i++) {
+      assert.equal(limiter.overLimit(clientIp(new Headers(), 0), now), false)
+    }
+    assert.equal(limiter.overLimit(clientIp(new Headers(), 0), now), true)
+
+    assert.equal(
+      limiter.overLimit(
+        clientIp(new Headers({ 'x-vercel-forwarded-for': '203.0.113.10' }), 0),
+        now,
+      ),
+      true,
+    )
+    assert.equal(
+      limiter.overLimit(
+        clientIp(new Headers({ 'x-real-ip': '203.0.113.11' }), 0),
+        now,
+      ),
+      true,
+    )
+    assert.equal(
+      limiter.overLimit(
+        clientIp(new Headers({ 'x-forwarded-for': '203.0.113.12' }), 0),
+        now,
+      ),
+      true,
+    )
   })
 
   it('enforces a strict maxKeys cap and preserves active keys via LRU order', () => {

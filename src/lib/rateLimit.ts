@@ -47,8 +47,11 @@ function nonEmpty(value: string | null): string | null {
  * Resolves the client IP from proxy-verified headers without trusting
  * client-spoofable leftmost `x-forwarded-for` entries.
  *
- * Precedence:
- * 1. `x-vercel-forwarded-for` (overwritten by Vercel edge)
+ * When `trustedProxyHops <= 0`, all proxy headers are ignored and `'unknown'`
+ * is returned immediately.
+ *
+ * Precedence (when `trustedProxyHops > 0`):
+ * 1. `x-vercel-forwarded-for` (only when running on Vercel / `trustVercelHeader` is true)
  * 2. `x-real-ip` (overwritten by trusted reverse proxy)
  * 3. `x-forwarded-for` parsed right-to-left using `trustedProxyHops`
  * 4. `'unknown'` when no trusted header is present (e.g. local development)
@@ -56,24 +59,27 @@ function nonEmpty(value: string | null): string | null {
 export function clientIp(
   headers: Pick<Headers, 'get'>,
   trustedProxyHops: number = DEFAULT_TRUSTED_PROXY_HOPS,
+  trustVercelHeader: boolean = Boolean(process.env.VERCEL),
 ): string {
-  const vercelIp = nonEmpty(headers.get('x-vercel-forwarded-for'))
-  if (vercelIp) return vercelIp
+  if (!(trustedProxyHops > 0)) return 'unknown'
+
+  if (trustVercelHeader) {
+    const vercelIp = nonEmpty(headers.get('x-vercel-forwarded-for'))
+    if (vercelIp) return vercelIp
+  }
 
   const realIp = nonEmpty(headers.get('x-real-ip'))
   if (realIp) return realIp
 
-  if (trustedProxyHops > 0) {
-    const forwarded = headers.get('x-forwarded-for')
-    if (forwarded) {
-      const ips = forwarded
-        .split(',')
-        .map((part) => part.trim())
-        .filter((part) => part.length > 0)
-      if (ips.length > 0) {
-        const index = Math.max(0, ips.length - trustedProxyHops)
-        return ips[index]
-      }
+  const forwarded = headers.get('x-forwarded-for')
+  if (forwarded) {
+    const ips = forwarded
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0)
+    if (ips.length > 0) {
+      const index = Math.max(0, ips.length - trustedProxyHops)
+      return ips[index]
     }
   }
 
