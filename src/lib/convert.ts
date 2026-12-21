@@ -60,6 +60,7 @@ export function tokenize(
   text: string,
   toJyutping: JyutpingEngine,
   options: TokenizeOptions,
+  baseOffset = 0,
 ): Token[] {
   if (!text) return []
 
@@ -69,7 +70,7 @@ export function tokenize(
   const candidates = toJyutping.getJyutpingCandidates(text)
 
   const tokens: Token[] = []
-  let offset = 0
+  let offset = baseOffset
 
   for (let i = 0; i < contextual.length; i++) {
     const char = contextual[i][0]
@@ -105,6 +106,221 @@ export function tokenize(
   applyOverrides(tokens, options.overrides)
 
   return tokens
+}
+
+/**
+ * Returns the UTF-16 code-unit index immediately after the last non-Han code
+ * point in `text`, or `0` if every code point in `text` is Han.
+ *
+ * `to-jyutping` trie matching only traverses Han characters, so splitting
+ * immediately after a non-Han delimiter (punctuation, whitespace, newlines,
+ * ASCII, emoji, etc.) guarantees word-dictionary lookups never cross the
+ * boundary. Scans backwards while preserving UTF-16 surrogate pairs.
+ */
+export function findLastSafeSplitIndex(text: string): number {
+  let i = text.length
+  while (i > 0) {
+    const low = text.charCodeAt(i - 1)
+    let charStart = i - 1
+    if (low >= 0xdc00 && low <= 0xdfff && i >= 2) {
+      const high = text.charCodeAt(i - 2)
+      if (high >= 0xd800 && high <= 0xdbff) {
+        charStart = i - 2
+      }
+    }
+    const ch = text.slice(charStart, i)
+    if (!HAN.test(ch)) {
+      return i
+    }
+    i = charStart
+  }
+  return 0
+}
+
+export interface IncrementalResult {
+  tokens: Token[]
+  pieces: Piece[]
+}
+
+export interface IncrementalTokenizer {
+  /**
+   * Advances the streaming buffer to `text`. Completed prefix segments ending
+   * at a non-Han delimiter are tokenized and respelled once; only the
+   * uncommitted trailing segment is re-processed.
+   */
+  update(
+    text: string,
+    toJyutping: JyutpingEngine,
+    options: TokenizeOptions,
+    scheme: SchemeId,
+    table: SchemeTable | null,
+  ): IncrementalResult
+  /**
+   * Tokenizes any remaining uncommitted trailing segment, returns the final
+   * `Token[]` and `Piece[]`, and resets all internal streaming buffers.
+   */
+  finalize(
+    text: string,
+    toJyutping: JyutpingEngine,
+    options: TokenizeOptions,
+    scheme: SchemeId,
+    table: SchemeTable | null,
+  ): IncrementalResult
+  /** Clears all committed and trailing buffers. */
+  reset(): void
+}
+
+/**
+ * Creates a stateful incremental tokenizer for monotonically growing text
+ * streams. Preserves exact `Token[]` and `Piece[]` equivalence with a single
+ * full-text `tokenize` + `respellTokens` pass while reducing cumulative
+ * streaming work from O(N^2) to O(N).
+ */
+export function createIncrementalTokenizer(): IncrementalTokenizer {
+  let committedText = ''
+  let committedTokens: Token[] = []
+  let committedPieces: Piece[] = []
+
+  let tailText = ''
+  let tailTokens: Token[] = []
+  let tailPieces: Piece[] = []
+
+  let lastEngine: JyutpingEngine | null = null
+  let lastUseWordDictionary: boolean | null = null
+  let lastOverrides: Record<string, string> | null = null
+  let lastScheme: SchemeId | null = null
+  let lastTable: SchemeTable | null = null
+  let lastResult: IncrementalResult | null = null
+
+  const reset = () => {
+    committedText = ''
+    committedTokens = []
+    committedPieces = []
+    tailText = ''
+    tailTokens = []
+    tailPieces = []
+    lastEngine = null
+    lastUseWordDictionary = null
+    lastOverrides = null
+    lastScheme = null
+    lastTable = null
+    lastResult = null
+  }
+
+  const update = (
+    text: string,
+    toJyutping: JyutpingEngine,
+    options: TokenizeOptions,
+    scheme: SchemeId,
+    table: SchemeTable | null,
+  ): IncrementalResult => {
+    // If a custom user dictionary is supplied, an entry could theoretically
+    // span a non-Han character; fall back to full tokenization for safety.
+    if (options.userDict.length > 0) {
+      reset()
+      const tokens = tokenize(text, toJyutping, options)
+      const pieces = respellTokens(tokens, scheme, table)
+      return { tokens, pieces }
+    }
+
+    const hasOverrides = Object.keys(options.overrides).length > 0
+    const lastHadOverrides =
+      lastOverrides !== null && Object.keys(lastOverrides).length > 0
+    const overridesChanged =
+      hasOverrides !== lastHadOverrides ||
+      (hasOverrides && lastOverrides !== options.overrides)
+
+    const tokenizeConfigChanged =
+      lastEngine !== toJyutping ||
+      lastUseWordDictionary !== options.useWordDictionary ||
+      overridesChanged
+
+    const respellConfigChanged = lastScheme !== scheme || lastTable !== table
+
+    if (
+      lastResult !== null &&
+      !tokenizeConfigChanged &&
+      !respellConfigChanged &&
+      text.length === committedText.length + tailText.length &&
+      text.startsWith(committedText) &&
+      text.endsWith(tailText)
+    ) {
+      return lastResult
+    }
+
+    if (tokenizeConfigChanged || !text.startsWith(committedText)) {
+      committedText = ''
+      committedTokens = []
+      committedPieces = []
+      tailText = ''
+      tailTokens = []
+      tailPieces = []
+    } else if (respellConfigChanged && committedTokens.length > 0) {
+      committedPieces = respellTokens(committedTokens, scheme, table)
+    }
+
+    const uncommitted = text.slice(committedText.length)
+    const splitAt = findLastSafeSplitIndex(uncommitted)
+
+    if (splitAt > 0) {
+      const newlyCommitted = uncommitted.slice(0, splitAt)
+      const newTokens = tokenize(
+        newlyCommitted,
+        toJyutping,
+        options,
+        committedText.length,
+      )
+      const newPieces = respellTokens(newTokens, scheme, table)
+      for (let i = 0; i < newTokens.length; i++) {
+        committedTokens.push(newTokens[i])
+        committedPieces.push(newPieces[i])
+      }
+      committedText += newlyCommitted
+      tailText = uncommitted.slice(splitAt)
+    } else {
+      tailText = uncommitted
+    }
+
+    if (tailText) {
+      tailTokens = tokenize(tailText, toJyutping, options, committedText.length)
+      tailPieces = respellTokens(tailTokens, scheme, table)
+    } else {
+      tailTokens = []
+      tailPieces = []
+    }
+
+    const tokens =
+      tailTokens.length === 0
+        ? committedTokens.slice()
+        : committedTokens.concat(tailTokens)
+    const pieces =
+      tailPieces.length === 0
+        ? committedPieces.slice()
+        : committedPieces.concat(tailPieces)
+
+    lastEngine = toJyutping
+    lastUseWordDictionary = options.useWordDictionary
+    lastOverrides = options.overrides
+    lastScheme = scheme
+    lastTable = table
+    lastResult = { tokens, pieces }
+
+    return lastResult
+  }
+
+  const finalize = (
+    text: string,
+    toJyutping: JyutpingEngine,
+    options: TokenizeOptions,
+    scheme: SchemeId,
+    table: SchemeTable | null,
+  ): IncrementalResult => {
+    const result = update(text, toJyutping, options, scheme, table)
+    reset()
+    return result
+  }
+
+  return { update, finalize, reset }
 }
 
 /**
