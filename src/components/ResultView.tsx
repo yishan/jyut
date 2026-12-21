@@ -21,6 +21,7 @@ interface Props {
   overrides: Record<string, string>
   onPick: (key: string, reading: string | null) => void
   speech: Speech
+  onReadingChange: () => void
 }
 
 interface Anchor {
@@ -47,6 +48,7 @@ export function ResultView({
   overrides,
   onPick,
   speech,
+  onReadingChange,
 }: Props) {
   const { t } = useI18n()
   const [openAnchor, setAnchor] = useState<Anchor | null>(null)
@@ -213,6 +215,7 @@ export function ResultView({
                       type="button"
                       onClick={() => {
                         onPick(anchor.key, candidate)
+                        if (!selected) onReadingChange()
                         close()
                       }}
                       className={`flex w-full items-baseline justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-press hover:bg-[var(--surface-sunken)] ${

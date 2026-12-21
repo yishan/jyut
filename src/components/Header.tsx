@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { LANGS, useI18n } from '@/lib/i18n'
 import { THEME_COLOR } from '@/lib/theme'
+import { recordUsage } from '@/lib/usage'
 
 /*
  * The `dark` class on <html> is the source of truth — the inline script in the
@@ -33,6 +34,7 @@ function ThemeToggle() {
     const root = document.documentElement
     root.classList.add('no-transitions')
     root.classList.toggle('dark', next)
+    recordUsage('theme_changed', { theme: next ? 'dark' : 'light' })
     // Two frames: one to paint the new theme, one before transitions return.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => root.classList.remove('no-transitions')),
