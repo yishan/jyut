@@ -12,6 +12,7 @@ import { ResultView } from '@/components/ResultView'
 import { streamTranslation, TranslateFailure } from '@/lib/translate'
 import { TRANSLATE_MAX_CHARS } from '@/lib/cantonesePrompt'
 import { useSpeech } from '@/lib/tts'
+import { recordUsage, type Outcome } from '@/lib/usage'
 import { Header } from './Header'
 import './workbench.css'
 const traditional: Record<string, string> = {
@@ -56,6 +57,9 @@ export function Converter() {
   const controller = useRef<AbortController | null>(null)
   const requestSeqRef = useRef(0)
   const mountedRef = useRef(true)
+  const annotated = useRef(false)
+  const sample = useRef(false)
+  const modeName = translate ? 'translation' : 'annotation'
   const speech = useSpeech()
   useEffect(() => {
     mountedRef.current = true
@@ -127,6 +131,12 @@ export function Converter() {
     wait(true)
     tell('')
     let received = false
+    const started = performance.now()
+    let outcome: Outcome = 'error'
+    recordUsage('translation_started', {
+      source: sample.current ? 'sample' : 'manual',
+      length: count <= 50 ? '1-50' : count <= 500 ? '51-500' : '501-2000',
+    })
     try {
       const r = await streamTranslation(
         text,
@@ -139,12 +149,23 @@ export function Converter() {
         c.signal,
       )
       if (c.signal.aborted) return
+      outcome =
+        r.finish === 'content_filter'
+          ? 'filtered'
+          : !r.text.trim()
+            ? 'error'
+            : r.finish === 'stop'
+              ? 'success'
+              : 'incomplete'
       if (r.finish === 'content_filter') notify('内容被过滤，请修改原文')
       else if (!r.text.trim()) notify('未收到译文，请重试')
       else if (r.finish !== 'stop') notify('译文不完整，请重试')
     } catch (error) {
       if (c.signal.aborted) return
       const code = error instanceof TranslateFailure ? error.code : 'network'
+      if (error instanceof TranslateFailure && ['rate_limited', 'daily_quota'].includes(code)) {
+        outcome = 'limited'
+      } else if (received) outcome = 'incomplete'
       if (error instanceof TranslateFailure && error.retryAfter) setCooldown(error.retryAfter)
       notify(
         code === 'rate_limited'
@@ -158,6 +179,11 @@ export function Converter() {
                 : '翻译中断，请重试',
       )
     } finally {
+      const elapsed = performance.now() - started
+      recordUsage('translation_finished', {
+        outcome: c.signal.aborted ? 'stopped' : outcome,
+        duration: elapsed < 2000 ? 'under_2s' : elapsed <= 5000 ? '2_to_5s' : 'over_5s',
+      })
       if (!c.signal.aborted) wait(false)
     }
   }
@@ -239,6 +265,21 @@ export function Converter() {
     [tokens, scheme, table],
   )
   const missing = pieces.filter((p) => p.unmapped).length
+  useEffect(() => {
+    if (annotated.current || translate || sample.current || !pieces.some((p) => p.phonetic)) return
+    if (
+      !SCHEMES.some((s) => s.id === scheme) ||
+      !['ruby', 'inline', 'phonetic'].includes(formatOptions.layout)
+    )
+      return
+    annotated.current = true
+    recordUsage('annotation_ready', { scheme, layout: formatOptions.layout })
+  }, [translate, pieces, scheme, formatOptions.layout])
+
+  function requestSpeech(scope: 'character' | 'full', content: string) {
+    speech.speak(content)
+    recordUsage('speech_requested', { mode: modeName, scope })
+  }
   function retry() {
     setFailedScheme(null)
     if (failed) {
@@ -301,7 +342,11 @@ export function Converter() {
             table={table}
             overrides={overrides}
             onPick={pick}
-            speech={speech}
+            speech={{ ...speech, speak: (char) => requestSpeech('character', char) }}
+            onReadingChange={() => {
+              if (SCHEMES.some((s) => s.id === scheme))
+                recordUsage('reading_changed', { mode: modeName, scheme })
+            }}
           />
         )}
       </div>
@@ -321,7 +366,7 @@ export function Converter() {
             speech.speaking
               ? speech.stop()
               : speech.hasCantoneseVoice
-                ? speech.speak(value)
+                ? requestSpeech('full', value)
                 : tell('设备暂无粤语语音')
           }
         >
@@ -343,6 +388,10 @@ export function Converter() {
                         ),
                   )
                   setCopied(i)
+                  recordUsage('result_copied', {
+                    mode: modeName,
+                    kind: i === 0 ? 'text' : i === 1 ? 'phonetic' : 'formatted',
+                  })
                 } catch {
                   tell('请手动选择复制')
                 }
@@ -419,6 +468,7 @@ export function Converter() {
           onClick={() => {
             warmEngine()
             setOverrides({})
+            sample.current = true
             edit(samples[(samples.indexOf(text) + 1) % samples.length])
           }}
         >
@@ -431,7 +481,10 @@ export function Converter() {
         value={text}
         placeholder={t('input.placeholder')}
         onFocus={warmEngine}
-        onChange={(e) => edit(e.target.value)}
+        onChange={(e) => {
+          sample.current = false
+          edit(e.target.value)
+        }}
         onKeyDown={(e) => {
           if (
             translate &&
@@ -496,6 +549,13 @@ export function Converter() {
         <div className="credits">
           <p className="mb-1 font-medium text-[var(--text-secondary)]">{t('about.title')}</p>
           <p>{t('about.body')}</p>
+          <p className="mt-2">
+            {t('about.privacy')}{' '}
+            {zh(
+              '本站通过 Vercel 统计功能使用情况、字数和耗时区间，不向统计服务发送原文、译文或剪贴板内容。',
+              '本站透過 Vercel 統計功能使用情況、字數及耗時區間，不向統計服務傳送原文、譯文或剪貼簿內容。',
+            )}
+          </p>
           <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
             <a
               className="underline underline-offset-2 hover:text-[var(--accent-text)]"
